@@ -255,6 +255,21 @@ handleMonthlyWeekDetails(event) {
             });
     }
 }
+handleWeekTotalForward(event) {
+    console.log(
+        'TimesheetManager received week total:',
+        event.detail.weekTotalHours
+    );
+
+    // 🔁 Forward event to EmployeeDashboard
+    this.dispatchEvent(
+        new CustomEvent('weektotalupdate', {
+            detail: event.detail,
+            bubbles: true,
+            composed: true
+        })
+    );
+}
 
     showToast(title, message, variant) {
         const evt = new ShowToastEvent({

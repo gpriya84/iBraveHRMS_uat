@@ -1,17 +1,22 @@
 import { LightningElement, track, wire } from 'lwc';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import { getRecord } from 'lightning/uiRecordApi';
+import getMonthlySummary from '@salesforce/apex/AttendanceSummaryController.getMonthlySummary';
+import getLeaveBalanceSummary1 from '@salesforce/apex/EmployeeLeaveController.getLeaveBalanceSummary1';
+import getCurrentWeekTotalHours from '@salesforce/apex/TimesheetController.getCurrentWeekTotalHours';
 
 // User fields - Get current user information
 import USER_ID from '@salesforce/user/Id';
 import NAME_FIELD from '@salesforce/schema/User.Name';
 import EMAIL_FIELD from '@salesforce/schema/User.Email';
 import PROFILE_NAME_FIELD from '@salesforce/schema/User.Profile.Name';
+import fotourl from '@salesforce/schema/User.FullPhotoUrl';
+
 
 // Comment out the Apex import until you create the controller
 // import getDashboardData from '@salesforce/apex/EmployeeDashboardController.getDashboardData';
 
-const USER_FIELDS = [NAME_FIELD, EMAIL_FIELD, PROFILE_NAME_FIELD];
+const USER_FIELDS = [NAME_FIELD, EMAIL_FIELD, PROFILE_NAME_FIELD,fotourl];
 
 export default class EmployeeDashboard extends LightningElement {
     @track employeeId = USER_ID;
@@ -24,6 +29,15 @@ export default class EmployeeDashboard extends LightningElement {
     @track currentUserEmail = '';
     @track currentUserProfile = '';
     @track userDataLoaded = false;
+    //Attendancerate populated --sri--
+    @track attendanceRatepr = '0.0';
+    @track weeklytotalhours = '0.00';
+    @track totalAvailableLeave = 0;
+    @track currentUserPhotoUrl = '';
+        // User Info
+  
+   currentYear = new Date().getFullYear().toString();
+    
 
     tabOptions = [
         { label: 'Overview', value: 'overview', cssClass: 'tab-button active' },
@@ -39,17 +53,13 @@ export default class EmployeeDashboard extends LightningElement {
     @wire(getRecord, { recordId: USER_ID, fields: USER_FIELDS })
     wiredUser({ error, data }) {
         if (data) {
+            console.log('Current user loaded:', JSON.stringify(data));
             this.currentUserName = data.fields.Name.value;
             this.currentUserEmail = data.fields.Email.value;
             this.currentUserProfile = data.fields.Profile?.value?.fields?.Name?.value || 'User';
             this.userDataLoaded = true;
+            this.currentUserPhotoUrl = data.fields.FullPhotoUrl.value;
             
-            console.log('Current User loaded:', {
-                name: this.currentUserName,
-                email: this.currentUserEmail,
-                profile: this.currentUserProfile,
-                id: USER_ID
-            });
             
             // Load dashboard data after user info is loaded
             this.loadDashboardData();
@@ -65,14 +75,62 @@ export default class EmployeeDashboard extends LightningElement {
             this.loadDashboardData();
         }
     }
-
-    connectedCallback() {
-        console.log('Employee Dashboard component initialized');
+//attendancerate populated --sri--
+    async connectedCallback() {
+        console.log('Employee Dashboard initialized');
         console.log('Employee ID:', this.employeeId);
-        
-        // loadDashboardData will be called after user wire service completes
+
+        try {
+            // 🔹 Run all Apex calls in parallel
+            const [
+                attendanceResult,
+                weeklyHours,
+                leaveSummary
+            ] = await Promise.all([
+                getMonthlySummary({ userId: this.employeeId }),
+                getCurrentWeekTotalHours(),
+                getLeaveBalanceSummary1({
+                    employeeId: this.employeeId,
+                    year: this.currentYear
+                })
+            ]);
+
+            // ---- Attendance Rate ----
+            this.attendanceRatepr =
+                attendanceResult?.attendanceRate ?? '0.0';
+
+            // ---- Weekly Total Hours ----
+            this.weeklytotalhours =
+                weeklyHours ? weeklyHours.toFixed(2) : '0.00';
+
+            // ---- Total Available Leave ----
+            this.totalAvailableLeave =
+                leaveSummary?.totalAvailable ?? 0;
+
+            console.log('Attendance Rate:', this.attendanceRatepr);
+            console.log('Weekly Hours:', this.weeklytotalhours);
+            console.log('Total Available Leave:', this.totalAvailableLeave);
+
+        } catch (error) {
+            console.error('Dashboard initialization failed:', error);
+
+            // Safe fallbacks
+            this.attendanceRatepr = '0.0';
+            this.weeklytotalhours = '0.00';
+            this.totalAvailableLeave = 0;
+        }
     }
 
+
+    
+
+
+
+
+
+
+
+                
     loadDashboardData() {
         // Using static data for now - replace with Apex call later
         this.isLoading = true;
@@ -206,6 +264,30 @@ export default class EmployeeDashboard extends LightningElement {
         });
         this.dispatchEvent(event);
     }
+
+//populating the weeklytotal hours 
+    handleWeekTotalUpdate(event) {
+    console.log(
+        'Dashboard received week total:',
+        event.detail.weekTotalHours
+    );
+    this.weeklytotalhours = event.detail.weekTotalHours;
+}
+
+//populating the total available leave  
+loadTotalAvailableLeave() {
+    getLeaveBalanceSummary1({employeeId: this.employeeId,year: this.currentYear })
+    .then(result => {
+        console.log('Total Available Leave:', result.totalAvailable);
+        this.totalAvailableLeave = result.totalAvailable || 0;
+    })
+    .catch(error => {
+        console.error('Error loading total available leave', error);
+        this.totalAvailableLeave = 0;
+    });
+}
+
+
 
     // UPDATED: Getter methods for data binding with real user data
     get employeeName() {
@@ -375,5 +457,11 @@ export default class EmployeeDashboard extends LightningElement {
     // NEW: Method to get active tab information
     getActiveTabInfo() {
         return this.tabOptions.find(tab => tab.value === this.activeTab) || null;
+    }
+//logout button --sri--
+        logout() {
+        // Properly logout the user
+        //window.location.href = 'https://innovation-dream-9744--hrmproject.sandbox.my.site.com/employee/login?ec=302&startURL=%2Femployee%2F';
+        window.location.href = '/employee/login';
     }
 }

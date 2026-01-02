@@ -726,7 +726,10 @@ pendingApprovals;
         this.wiredEntriesResult = result;
        if (result.data) {
     this.processEntries(result.data);
-
+// ✅ Fire AFTER weeklyEntries is ready
+        Promise.resolve().then(() => {
+            this.notifyWeekTotal();
+        });
     // Wait for LWC reactivity to update currentWeekNumber
     setTimeout(() => {
         this.checkSubmissionStatus();
@@ -835,6 +838,9 @@ pendingApprovals;
     handlePrevWeek() {
     this.currentWeekOffset -= 1;
     this.calculateCurrentWeek();
+     Promise.resolve().then(() => {
+        this.notifyWeekTotal();
+    });
 
     setTimeout(() => {
         this.checkSubmissionStatus();
@@ -845,6 +851,9 @@ handleNextWeek() {
     if (!this.isCurrentWeek) {
         this.currentWeekOffset += 1;
         this.calculateCurrentWeek();
+         Promise.resolve().then(() => {
+            this.notifyWeekTotal();
+        });
 
         setTimeout(() => {
             this.checkSubmissionStatus();
@@ -1023,6 +1032,19 @@ getCurrentUserName() {
         const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
         return Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
     }
+notifyWeekTotal() {
+    console.log('Dispatching week total:', this.weekTotalHours);
+    this.dispatchEvent(
+        new CustomEvent('weektotalupdate', {
+            detail: {
+                weekTotalHours: this.weekTotalHours,
+                overtimeHours: this.weekOvertimeHours
+            },
+            bubbles: true,
+            composed: true
+        })
+    );
+}
 
     showToast(title, message, variant) {
         this.dispatchEvent(

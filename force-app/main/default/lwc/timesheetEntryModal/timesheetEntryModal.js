@@ -257,7 +257,7 @@ export default class TimesheetEntryModal extends LightningElement {
 
     @api isOpen = false;
     @track isSaving = false;
-
+@track errorMessage = '';
     // single-entry fields
     @track entryId = null;
     @track entryDate; entryProject; startTime = '09:30'; endTime = '18:30';
@@ -526,7 +526,7 @@ export default class TimesheetEntryModal extends LightningElement {
         copy[index] = row; this.rows = copy;
     }
 
-    async saveAllEntries() {
+    /*async saveAllEntries() {
         console.log( 'this.rows'+JSON.stringify(this.rows))
     if (!this.rows || this.rows.length === 0) {
         this.showToast('Error', 'Add at least one row', 'error');
@@ -590,8 +590,94 @@ export default class TimesheetEntryModal extends LightningElement {
     } finally {
         this.isSaving = false;
     }
-}
+}*/
+// Add this new property at the top of your class to store the error message
+@track errorMessage = ''; 
 
+async saveAllEntries() {
+    this.errorMessage = ''; // Clear previous errors
+    console.log('this.rows: ' + JSON.stringify(this.rows));
+
+    if (!this.rows || this.rows.length === 0) {
+        this.errorMessage = 'Please add at least one row.';
+        return;
+    }
+
+    // --- STEP 1: UI VALIDATION (Highlighting red boxes) ---
+    // This finds all inputs/comboboxes in your HTML and triggers their built-in validation
+    const allValid = [
+        ...this.template.querySelectorAll('lightning-input'),
+        ...this.template.querySelectorAll('lightning-combobox'),
+        ...this.template.querySelectorAll('lightning-textarea')
+    ].reduce((validSoFar, inputCmp) => {
+        inputCmp.reportValidity();
+        return validSoFar && inputCmp.checkValidity();
+    }, true);
+
+    if (!allValid) {
+        this.errorMessage = 'Please fix the errors on the highlighted fields.';
+        this.showToast('Error', this.errorMessage, 'error');
+        return;
+    }
+
+    // --- STEP 2: PAYLOAD BUILDING ---
+    const payload = [];
+    for (let i = 0; i < this.rows.length; i++) {
+        const r = this.rows[i];
+        
+        // Manual check for required data logic
+        if (!r.date || !r.projectId || !r.task || !r.status) {
+            this.errorMessage = `Row ${i + 1}: Date, Project, Task and Status are required.`;
+            this.showToast('Error', this.errorMessage, 'error');
+            return;
+        }
+
+        const normalized = this.normalizeDate(r.date);
+        const st = this.formatTimeString(r.startTime);
+        const et = this.formatTimeString(r.endTime);
+
+        // Time logic check
+        if (st && et) {
+            const [sh, sm] = st.split(':'), [eh, em] = et.split(':');
+            if ((parseInt(eh, 10) * 60 + parseInt(em, 10)) < (parseInt(sh, 10) * 60 + parseInt(sm, 10))) {
+                this.errorMessage = `Row ${i + 1}: End time must be after start time.`;
+                this.showToast('Error', this.errorMessage, 'error');
+                return;
+            }
+        }
+
+        payload.push({
+            Date__c: normalized,
+            Project__c: r.projectId,
+            Start_Time__c: st,
+            End_Time__c: et,
+            Task__c: r.task,
+            Description__c: r.description || '',
+            Status__c: r.status,
+            Regular_Hours__c: r.regularHours || 0,
+            Overtime_Hours__c: r.overtimeHours || 0,
+            Total_Hours__c: r.totalHours || 0,
+            Billing_Status__c: r.employmentStatus || null,
+            Approval_Status__c: r.approvalStatus || 'Draft'
+        });
+    }
+
+    // --- STEP 3: SERVER CALL ---
+    this.isSaving = true;
+    try {
+        const ids = await createMultipleTimesheetEntries({ rows: payload });
+        this.showToast('Success', `${ids.length} entries created`, 'success');
+        this.handleClose();
+        this.dispatchEvent(new CustomEvent('entrycreated'));
+    } catch (err) {
+        // Capture Apex Errors
+        this.errorMessage = 'Failed to create entries: ' + this.extractErrorMessage(err);
+        this.showToast('Error', this.errorMessage, 'error');
+        console.error('Save Error', err);
+    } finally {
+        this.isSaving = false;
+    }
+}
 
     normalizeDate(input) {
         // Accept YYYY-MM-DD or Date-like strings. Return YYYY-MM-DD or null.
@@ -615,8 +701,18 @@ export default class TimesheetEntryModal extends LightningElement {
     }
 
     handleClose() { this.isOpen = false; this.dispatchEvent(new CustomEvent('close')); }
-    showToast(title,msg,variant) { this.dispatchEvent(new ShowToastEvent({ title, message: msg, variant })); }
-    get isEditMode() { return this.entryId !== null; }
+     /*showToast(title,msg,variant) { 
+        this.dispatchEvent(new ShowToastEvent({ title, message: msg, variant })); }*/
+    showToast(title, msg, variant) {
+    const event = new ShowToastEvent({
+        title: title,
+        message: msg,
+        variant: variant,
+        mode: 'dismissible' // Force it to be dismissible
+    });
+    this.dispatchEvent(event);
+}
+        get isEditMode() { return this.entryId !== null; }
     get modalTitle() { 
          return this.isEditMode ? 'Edit Timesheet Entry' : 'New Timesheet Entries';}
 }

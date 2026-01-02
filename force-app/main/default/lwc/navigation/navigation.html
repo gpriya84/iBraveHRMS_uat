@@ -12,6 +12,7 @@
             </div>
         </template>
 
+
         <!-- Main Dashboard Content -->
         <template if:true={isUserDataReady}>
             
@@ -30,24 +31,28 @@
                         title="Notifications">
                     </lightning-button-icon>
                     <div class="profile-avatar" title={displayUserEmail}>
-                        <lightning-icon 
-                            icon-name="standard:user" 
-                            size="medium"
-                            alternative-text="User Profile">
-                        </lightning-icon>
+                        <img src={currentUserPhotoUrl} alt="User Photo"/>
+                    </div>
+                    <div>
+                            <lightning-button
+                                label="Logout"
+                                  variant="base"
+                                    onclick={logout}>
+                                        </lightning-button>
                     </div>
                 </div>
             </div>
 
+
             <!-- Metrics Dashboard -->
             <div class="metrics-grid">
                 
-                <!-- Attendance Rate Metric -->
+                <!-- Attendance Rate Metric  (Attendancerate populated ....sri.....)-->
                 <div class="metric-card attendance-metric" onclick={handleAttendanceMetricClick}>
                     <div class="metric-header">
                         <div class="metric-info">
                             <h3 class="metric-title">Attendance Rate</h3>
-                            <div class="metric-value">{attendanceRate}%</div>
+                            <div class="metric-value">{attendanceRatepr}%</div>
                             <p class="metric-subtitle">this month</p>
                         </div>
                         <div class="metric-icon attendance-icon">
@@ -61,13 +66,14 @@
                     </div>
                 </div>
 
+
                 <!-- Hours This Week Metric -->
                 <div class="metric-card hours-metric" onclick={handleHoursMetricClick}>
                     <div class="metric-header">
                         <div class="metric-info">
                             <h3 class="metric-title">Hours This Week</h3>
-                            <div class="metric-value">{hoursThisWeek}</div>
-                            <p class="metric-subtitle">{overtimeText}</p>
+                            <div class="metric-value">{weeklytotalhours}</div>
+                           <!-- <p class="metric-subtitle">{overtimeText}</p> -->
                         </div>
                         <div class="metric-icon hours-icon">
                            <lightning-icon 
@@ -81,12 +87,13 @@
                     </div>
                 </div>
 
+
                 <!-- Leave Balance Metric -->
                 <div class="metric-card leave-metric" onclick={handleLeaveMetricClick}>
                     <div class="metric-header">
                         <div class="metric-info">
                             <h3 class="metric-title">Leave Balance</h3>
-                            <div class="metric-value">{leaveBalance}</div>
+                            <div class="metric-value">{totalAvailableLeave}</div>
                             <p class="metric-subtitle">days remaining</p>
                         </div>
                         <div class="metric-icon leave-icon">
@@ -101,6 +108,7 @@
                 </div>
                 
             </div>
+
 
             <!-- Navigation Tabs -->
             <div class="tab-container">
@@ -133,18 +141,16 @@
                                     class="placeholder-icon">
                                 </lightning-icon>
                                 <h3>Overview Dashboard</h3>
-                                
-                               
-                                
+                                                                                       
                             </div>
                         </div>
                     </template>-->
-                   
-                <template if:true={isOverviewActive}>
+                     <template if:true={isOverviewActive}>
                 <div class="tab-panel overview-panel">
-                <c-employee-overview></c-employee-overview>
+                <c-employee-profile current-photo-url={currentUserPhotoUrl}></c-employee-profile>
                 </div>
                 </template>
+                    
                     <!-- Attendance Tab - Child Component -->
                     <template if:true={isAttendanceActive}>
                         <div class="tab-panel attendance-panel">
@@ -158,34 +164,12 @@
                     </template>
                     
                     <!-- Timesheet Tab -->
-                    <!--<template if:true={isTimesheetActive}>
-                        <div class="tab-panel">
-                            <div class="content-placeholder">
-                                <lightning-icon 
-                                    icon-name="utility:timesheet" 
-                                    size="large"
-                                    class="placeholder-icon">
-                                </lightning-icon>
-                                <h3>Timesheet Management</h3>
-                                <p>Manage your timesheet entries for {displayUserName}</p>
-                                <div class="timesheet-summary">
-                                    <div class="summary-item">
-                                        <span class="summary-label">This Week:</span>
-                                        <span class="summary-value">{hoursThisWeek} hours</span>
-                                    </div>
-                                    <div class="summary-item">
-                                        <span class="summary-label">Status:</span>
-                                        <span class="summary-value">{overtimeText}</span>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </template>-->
                     <template if:true={isTimesheetActive}>
                         <div class="tab-panel timesheet-panel">
-                            <c-timesheet-manager></c-timesheet-manager>
+                          <c-timesheet-manager onweektotalupdate={handleWeekTotalUpdate}></c-timesheet-manager>
                         </div>
                     </template>
+
                     <!-- Payslip Tab -->
                     <template if:true={isPayslipActive}>
                         <div class="tab-panel">
@@ -200,6 +184,7 @@
                                </div>
                         </div>
                     </template>
+
 
                     <!-- Goals Tab -->
                     <template if:true={isGoalsActive}>
@@ -228,28 +213,14 @@
                         </div>
                     </template>
 
-                    <!-- Leave Tab -->
+
+                    <!-- Leave Tab - MODIFIED: Now shows Leave Management Component -->
                     <template if:true={isLeaveActive}>
-                        <div class="tab-panel">
-                            <div class="content-placeholder">
-                                <lightning-icon 
-                                    icon-name="utility:away" 
-                                    size="large"
-                                    class="placeholder-icon">
-                                </lightning-icon>
-                                <h3>Leave Management</h3>
-                                <p>Manage your leave requests and balance</p>
-                                <div class="leave-summary">
-                                    <div class="leave-balance-card">
-                                        <div class="balance-number">{leaveBalance}</div>
-                                        <div class="balance-label">Days Remaining</div>
-                                    </div>
-                                    
-                                        
-                                </div>
-                            </div>
+                        <div class="tab-panel leave-panel">
+                            <c-leave-management></c-leave-management>
                         </div>
                     </template>
+
 
                     <!-- Learning Tab -->
                     <template if:true={isLearningActive}>
@@ -288,7 +259,8 @@
             
         </template>
 
-        <!-- Error State -->
+
+    <!-- Error State
         <template if:false={isUserDataReady}>
             <template if:false={isLoading}>
                 <div class="error-state">
@@ -309,7 +281,8 @@
                     </div>
                 </div>
             </template>
-        </template>
+        </template>  -->
+
 
     </div>
 </template>
