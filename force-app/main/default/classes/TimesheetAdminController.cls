@@ -11,6 +11,9 @@ System.debug('getDashboardStats called with startDate: ' + startDate + ', endDat
                 SELECT Id, Total_Hours__c, Approval_Status__c, Timesheet__r.Employee__c,Project__c
                 FROM TimesheetEntry__c 
                 WHERE Date__c >= :sDate AND Date__c <= :eDate
+                AND (NOT Timesheet__r.Employee__r.Name LIKE '%Integration%')
+                AND (NOT Timesheet__r.Employee__r.Name LIKE '%Einstein%')
+                AND (NOT Timesheet__r.Employee__r.Name LIKE '%Data%')
             ];
             System.debug('Found ' + entries.size() + ' timesheet entries');
             Decimal totalHours = 0;
@@ -70,9 +73,12 @@ System.debug('Error in getDashboardStats: ' + e.getMessage());
             
             String query = 'SELECT Id, Timesheet__r.Employee__r.Name, ' +
                           'Timesheet__r.Employee__r.Department, ' +
-                          'Project__r.Name, Date__c, Total_Hours__c, Task__c, Approval_Status__c ' +
+                          'Project__r.Name, Date__c, Total_Hours__c, Tasks__c, Approval_Status__c ' +
                           'FROM TimesheetEntry__c ' +
-                          'WHERE Date__c >= :sDate AND Date__c <= :eDate';
+                          'WHERE Date__c >= :sDate AND Date__c <= :eDate ' +
+                          'AND (NOT Timesheet__r.Employee__r.Name LIKE \'%Integration%\') ' +
+                          'AND (NOT Timesheet__r.Employee__r.Name LIKE \'%Einstein%\') ' +
+                          'AND (NOT Timesheet__r.Employee__r.Name LIKE \'%Data%\')';
             
             if(employeeFilter != 'All Employees') {
                 query += ' AND Timesheet__r.Employee__r.Name = :employeeFilter';
@@ -104,7 +110,7 @@ System.debug('Query returned ' + entries.size() + ' records');
                 wrapper.projectName = entry.Project__r.Name;
                 wrapper.entryDate = entry.Date__c;
                 wrapper.hours = entry.Total_Hours__c;
-                wrapper.description = entry.Task__c;
+                wrapper.description = entry.Tasks__c;
                 wrapper.status = entry.Approval_Status__c;
                 wrappers.add(wrapper);
             }
@@ -215,7 +221,6 @@ System.debug('Error in getFilterOptions: ' + e.getMessage());
         @AuraEnabled public String projectName;
         @AuraEnabled public Date entryDate;
         @AuraEnabled public Decimal hours;
-        @AuraEnabled public String description;
         @AuraEnabled public String status;
     }
 }*/
@@ -233,43 +238,80 @@ public with sharing class TimesheetAdminController {
                 SELECT Id, Total_Hours__c, Approval_Status__c, Timesheet__r.Employee__c, Project__c
                 FROM TimesheetEntry__c 
                 WHERE Date__c >= :sDate AND Date__c <= :eDate
+                AND (NOT Timesheet__r.Employee__r.Name LIKE '%Integration%')
+                AND (NOT Timesheet__r.Employee__r.Name LIKE '%Einstein%')
+                AND (NOT Timesheet__r.Employee__r.Name LIKE '%Data%')
             ];
             System.debug('Found ' + entries.size() + ' timesheet entries');
             
             Decimal totalHours = 0;
             Decimal approvedHours = 0;
+            Decimal pendingHours = 0;
+            Decimal rejectedHours = 0;
             Integer pendingCount = 0;
             Integer rejectedCount = 0;
             Set<Id> employeeIds = new Set<Id>();
-            Set<Id> projectIds = new Set<Id>();
             
             for(TimesheetEntry__c entry : entries) {
-                totalHours += entry.Total_Hours__c != null ? entry.Total_Hours__c : 0;
+                Decimal hrs = entry.Total_Hours__c != null ? entry.Total_Hours__c : 0;
+                totalHours += hrs;
                 
                 if(entry.Approval_Status__c == 'Approved') {
-                    approvedHours += entry.Total_Hours__c != null ? entry.Total_Hours__c : 0;
-                } else if(entry.Approval_Status__c == 'Pending') {
+                    approvedHours += hrs;
+                } else if(entry.Approval_Status__c == 'Pending' || entry.Approval_Status__c == 'Submitted') {
                     pendingCount++;
+                    pendingHours += hrs;
                 } else if(entry.Approval_Status__c == 'Rejected') {
                     rejectedCount++;
+                    rejectedHours += hrs;
                 }
                 
                 if(entry.Timesheet__r.Employee__c != null) {
                     employeeIds.add(entry.Timesheet__r.Employee__c);
                 }
-                if(entry.Project__c != null) {
-                    projectIds.add(entry.Project__c);
-                }
             }
             
+            // 1) Get all relevant users for calculations
+            String userQuery = 'SELECT Id FROM User WHERE IsActive = true AND Employee_IDs__c != null ' +
+                           'AND (NOT Name LIKE \'%Integration%\') ' +
+                           'AND (NOT Name LIKE \'%Einstein%\') ' +
+                           'AND Name NOT IN (\'IT Admin\', \'Automated Process\', \'Data.com Clean\')';
+            List<User> relevantUsers = Database.query(userQuery);
+            Set<Id> allUserIds = new Set<Id>();
+            for(User u : relevantUsers) allUserIds.add(u.Id);
+
+            // 2) Use service to get accurate productivity metrics across all users
+            Map<Id, TimesheetProductivityService.ProductivityMetrics> allProdMap = 
+                TimesheetProductivityService.calculateBulkProductivity(allUserIds, sDate, eDate);
+
+            Decimal targetHours = 0;
+            Decimal totalLeaveHours = 0;
+            Decimal totalProd = 0;
+            Integer usersWithTarget = 0;
+
+            for(TimesheetProductivityService.ProductivityMetrics m : allProdMap.values()) {
+                targetHours += m.targetHours;
+                totalLeaveHours += m.leaveHours;
+                if(m.targetHours > 0 || m.approvedHours > 0) {
+                    totalProd += m.productivityPct;
+                    usersWithTarget++;
+                }
+            }
+
+            Decimal avgProd = usersWithTarget == 0 ? 0 : (totalProd / usersWithTarget).setScale(1);
+
             Map<String, Object> stats = new Map<String, Object>();
             stats.put('totalHours', totalHours);
             stats.put('pendingApprovals', pendingCount);
+            stats.put('pendingHours', pendingHours);
             stats.put('approvedHours', approvedHours);
             stats.put('rejectedEntries', rejectedCount);
-            stats.put('totalEmployees', employeeIds.size());
-            stats.put('activeProjects', projectIds.size());
-            System.debug('Stats: ' + stats);
+            stats.put('rejectedHours', rejectedHours);
+            stats.put('totalEmployees', relevantUsers.size());
+            stats.put('targetHours', targetHours);
+            stats.put('totalLeaveHours', totalLeaveHours);
+            stats.put('totalLeaveDays', (totalLeaveHours / 8.0).setScale(1));
+            stats.put('avgProductivity', avgProd);
             
             return stats;
         } catch (Exception e) {
@@ -293,11 +335,15 @@ public with sharing class TimesheetAdminController {
             Date eDate = Date.valueOf(endDate);
             
             // Build dynamic query with proper filter handling
+            // Build dynamic query with proper filter handling
             String query = 'SELECT Id, Timesheet__r.Employee__r.Name, ' +
                           'Timesheet__r.Employee__r.Department, ' +
-                          'Project__r.Name, Date__c, Total_Hours__c, Task__c, Approval_Status__c ' +
+                          'Project__r.Name, Date__c, Total_Hours__c, Tasks__c, Approval_Status__c, Billing_Status__c ' +
                           'FROM TimesheetEntry__c ' +
-                          'WHERE Date__c >= :sDate AND Date__c <= :eDate';
+                          'WHERE Date__c >= :sDate AND Date__c <= :eDate ' +
+                          'AND (NOT Timesheet__r.Employee__r.Name LIKE \'%Integration%\') ' +
+                          'AND (NOT Timesheet__r.Employee__r.Name LIKE \'%Einstein%\') ' +
+                          'AND (NOT Timesheet__r.Employee__r.Name LIKE \'%Data%\')';
             
             // FIXED: Handle empty/null filter values properly
             if(String.isNotBlank(employeeFilter) && employeeFilter != '' && employeeFilter != 'All Employees') {
@@ -337,17 +383,71 @@ public with sharing class TimesheetAdminController {
                                      entry.Project__r.Name : 'N/A';
                 wrapper.entryDate = entry.Date__c;
                 wrapper.hours = entry.Total_Hours__c != null ? entry.Total_Hours__c : 0;
-                wrapper.description = entry.Task__c != null ? entry.Task__c : '';
                 wrapper.status = entry.Approval_Status__c != null ? entry.Approval_Status__c : 'Pending';
+                wrapper.billingStatus = entry.Billing_Status__c != null ? entry.Billing_Status__c : 'Billable';
+                wrapper.task = entry.Tasks__c != null ? entry.Tasks__c : '';
                 wrappers.add(wrapper);
             }
             System.debug('Returning ' + wrappers.size() + ' wrappers');
-            
             return wrappers;
         } catch (Exception e) {
             System.debug('ERROR in getTimesheetEntries: ' + e.getMessage());
             System.debug('Stack Trace: ' + e.getStackTraceString());
             throw new AuraHandledException('Error fetching timesheet entries: ' + e.getMessage());
+        }
+    }
+
+    @AuraEnabled(cacheable=true)
+    public static List<EmployeeProductivityWrapper> getEmployeeProductivityStats(
+        String startDate, 
+        String endDate,
+        String departmentFilter,
+        String projectFilter
+    ) {
+        try {
+            Date sDate = Date.valueOf(startDate);
+            Date eDate = Date.valueOf(endDate);
+
+            // Fetch active employees or those with entries in range
+            String query = 'SELECT Id, FirstName, LastName, Name, Department FROM User WHERE IsActive = true AND Employee_IDs__c != null ' +
+                           'AND (NOT Name LIKE \'%Integration%\') ' +
+                           'AND (NOT Name LIKE \'%Einstein%\') ' +
+                           'AND Name NOT IN (\'IT Admin\', \'Automated Process\', \'Data.com Clean\')';
+            if (String.isNotBlank(departmentFilter) && departmentFilter != 'All Departments') {
+                query += ' AND Department = :departmentFilter';
+            }
+            
+            List<User> employees = Database.query(query);
+            Set<Id> employeeIds = new Map<Id, User>(employees).keySet();
+
+            Map<Id, TimesheetProductivityService.ProductivityMetrics> prodMap = 
+                TimesheetProductivityService.calculateBulkProductivity(employeeIds, sDate, eDate);
+
+            List<EmployeeProductivityWrapper> wrappers = new List<EmployeeProductivityWrapper>();
+            for (User u : employees) {
+                TimesheetProductivityService.ProductivityMetrics m = prodMap.get(u.Id);
+                if (m == null) continue;
+
+                String fName = u.FirstName != null ? u.FirstName : '';
+                String lName = u.LastName != null ? u.LastName : '';
+                String fullName = (fName + ' ' + lName).trim();
+                if (String.isBlank(fullName)) fullName = u.Name; // Use Name as fallback if First/Last are missing
+
+                // Only include if they have hours or we want all employees
+                EmployeeProductivityWrapper w = new EmployeeProductivityWrapper();
+                w.employeeId = u.Id;
+                w.employeeName = fullName;
+                w.department = u.Department != null ? u.Department : 'N/A';
+                w.totalHours = m.totalHours;
+                w.approvedHours = m.approvedHours;
+                w.targetHours = m.targetHours;
+                w.productivityPct = m.productivityPct;
+                wrappers.add(w);
+            }
+            return wrappers;
+        } catch (Exception e) {
+            System.debug('Error in getEmployeeProductivityStats: ' + e.getMessage());
+            throw new AuraHandledException('Error fetching employee productivity: ' + e.getMessage());
         }
     }
     
@@ -467,6 +567,7 @@ public static List<String> searchFilterOptions(String filterType, String searchT
             for (User u : [
                 SELECT Name FROM User 
                 WHERE IsActive = true AND Name LIKE :likeTerm 
+                AND (NOT Name LIKE '%Integration%') AND (NOT Name LIKE '%Einstein%') AND Name NOT IN ('IT Admin', 'Automated Process', 'Data.com Clean')
                 ORDER BY Name LIMIT 50
             ]) {
                 results.add(u.Name);
@@ -475,12 +576,12 @@ public static List<String> searchFilterOptions(String filterType, String searchT
             Set<String> uniqueDepartments = new Set<String>();
             // Replace 'Department__c' with your actual API field name if different
             for (User u : [
-                SELECT Department__c FROM User 
-                WHERE IsActive = true AND Department__c != null
+                SELECT Department FROM User 
+                WHERE IsActive = true AND Department != null
             ]) {
-                if (!String.isBlank(u.Department__c) && 
-                    u.Department__c.toLowerCase().contains(searchTerm.toLowerCase())) {
-                    uniqueDepartments.add(u.Department__c);
+                if (!String.isBlank(u.Department) && 
+                    u.Department.toLowerCase().contains(searchTerm.toLowerCase())) {
+                    uniqueDepartments.add(u.Department);
                 }
             }
             results.addAll(uniqueDepartments);
@@ -501,6 +602,106 @@ public static List<String> searchFilterOptions(String filterType, String searchT
 }
 
 
+
+    public class EmployeeProductivityWrapper {
+        @AuraEnabled public Id employeeId;
+        @AuraEnabled public String employeeName;
+        @AuraEnabled public String department;
+        @AuraEnabled public Decimal totalHours;
+        @AuraEnabled public Decimal approvedHours;
+        @AuraEnabled public Decimal targetHours;
+        @AuraEnabled public Decimal productivityPct;
+    }
+
+    @AuraEnabled(cacheable=false)
+    public static List<Map<String,Object>> getAdminTimesheetSummary(
+        String startDateStr,
+        String endDateStr,
+        String departmentFilter,
+        String employeeFilter
+    ) {
+        try {
+            Date startDate = Date.valueOf(startDateStr);
+            Date endDate = Date.valueOf(endDateStr);
+
+            // Fetch all active internal and community users with Employee IDs, excluding system accounts
+            String userQuery = 'SELECT Id, FirstName, LastName, Name, Employee_IDs__c, Department FROM User WHERE IsActive = true AND Employee_IDs__c != null';
+            userQuery += ' AND (NOT Name LIKE \'%Integration%\') AND (NOT Name LIKE \'%Einstein%\') AND Name NOT IN (\'IT Admin\', \'Automated Process\', \'Data.com Clean\')';
+            
+            if (String.isNotBlank(departmentFilter) && departmentFilter != 'All Departments') {
+                userQuery += ' AND Department = :departmentFilter';
+            }
+            if (String.isNotBlank(employeeFilter) && employeeFilter != 'All Employees') {
+                userQuery += ' AND Name = :employeeFilter';
+            }
+            userQuery += ' ORDER BY FirstName, LastName ASC';
+            List<User> users = Database.query(userQuery);
+            Set<Id> userIds = new Set<Id>();
+            for (User u : users) userIds.add(u.Id);
+
+            // Use Bulk Productivity Service for all calculations in this range
+            Map<Id, TimesheetProductivityService.ProductivityMetrics> prodMap = 
+                TimesheetProductivityService.calculateBulkProductivity(userIds, startDate, endDate);
+
+            // Fetch timesheet entries in range
+            List<TimesheetEntry__c> entries = userIds.isEmpty() ? new List<TimesheetEntry__c>() : [
+                SELECT Timesheet__r.Employee__c, Timesheet__r.Approval_Status__c,
+                       Total_Hours__c, Billing_Status__c, Approval_Status__c, Status__c
+                FROM TimesheetEntry__c
+                WHERE Timesheet__r.Employee__c IN :userIds
+                  AND Date__c >= :startDate AND Date__c <= :endDate
+            ];
+
+            List<Map<String,Object>> rows = new List<Map<String,Object>>();
+            for (User u : users) {
+                Id uid = u.Id;
+                String fName = u.FirstName != null ? u.FirstName : '';
+                String lName = u.LastName != null ? u.LastName : '';
+                String fullName = (fName + ' ' + lName).trim();
+                if (String.isBlank(fullName)) fullName = u.Name;
+
+                TimesheetProductivityService.ProductivityMetrics m = prodMap.get(uid);
+                if (m == null) m = new TimesheetProductivityService.ProductivityMetrics();
+
+                // Billing-specific aggregation still needed from local entry scan
+                Decimal lB=0, lNB=0, lSh=0, aB=0, aNB=0, aSh=0, rB=0, rNB=0, rSh=0;
+                for (TimesheetEntry__c e : entries) {
+                    if (e.Timesheet__r.Employee__c != uid) continue;
+                    Decimal hrs = e.Total_Hours__c != null ? e.Total_Hours__c : 0;
+                    String bill = (e.Billing_Status__c != null ? e.Billing_Status__c : '').toLowerCase();
+                    String status = (e.Approval_Status__c != null ? e.Approval_Status__c : '').toLowerCase();
+                    
+                    if (bill == 'billable') { lB += hrs; if(status=='approved') aB += hrs; else if(status=='rejected') rB += hrs; }
+                    else if (bill.contains('non')) { lNB += hrs; if(status=='approved') aNB += hrs; else if(status=='rejected') rNB += hrs; }
+                    else { lSh += hrs; if(status=='approved') aSh += hrs; else if(status=='rejected') rSh += hrs; }
+                }
+
+                rows.add(new Map<String,Object>{
+                    'userId'          => uid,
+                    'name'            => fullName,
+                    'initials'        => (fName.length()>0 && lName.length()>0) ? (fName.substring(0,1)+lName.substring(0,1)).toUpperCase() : u.Name.substring(0,1).toUpperCase(),
+                    'employeeId'      => u.Employee_IDs__c != null ? String.valueOf(u.Employee_IDs__c) : '',
+                    'department'      => u.Department != null ? u.Department : 'N/A',
+                    'loggedBillable'  => lB, 'loggedNonBillable' => lNB, 'loggedShadow' => lSh, 'loggedTotal' => lB+lNB+lSh,
+                    'approvedBillable'=> aB, 'approvedNonBillable'=> aNB, 'approvedShadow'=> aSh, 'approvedTotal'=> m.approvedHours,
+                    'rejectedBillable'=> rB, 'rejectedNonBillable'=> rNB, 'rejectedShadow'=> rSh, 'rejectedTotal'=> rB+rNB+rSh,
+                    'targetHours'     => m.targetHours,
+                    'leaveHours'      => m.leaveHours,
+                    'leaveDays'       => (m.leaveHours / 8.0).setScale(1),
+                    'prodBillable'    => m.targetHours > 0 ? ((aB  * 100.0) / m.targetHours).setScale(1) : 0.0,
+                    'prodNonBillable' => m.targetHours > 0 ? ((aNB * 100.0) / m.targetHours).setScale(1) : 0.0,
+                    'prodShadow'      => m.targetHours > 0 ? ((aSh * 100.0) / m.targetHours).setScale(1) : 0.0,
+                    'productivityRate'=> m.productivityPct
+                });
+            }
+            return rows;
+        } catch (Exception e) {
+            System.debug('Error in getAdminTimesheetSummary: ' + e.getMessage());
+            throw new AuraHandledException('Error fetching timesheet summary: ' + e.getMessage());
+        }
+    }
+
+
     public class TimesheetEntryWrapper {
         @AuraEnabled public String id;
         @AuraEnabled public String employeeName;
@@ -508,7 +709,8 @@ public static List<String> searchFilterOptions(String filterType, String searchT
         @AuraEnabled public String projectName;
         @AuraEnabled public Date entryDate;
         @AuraEnabled public Decimal hours;
-        @AuraEnabled public String description;
         @AuraEnabled public String status;
+        @AuraEnabled public String billingStatus;
+        @AuraEnabled public String task;
     }
 }

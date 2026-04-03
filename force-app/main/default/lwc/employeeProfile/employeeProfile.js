@@ -1,23 +1,17 @@
-import { LightningElement, track, wire,api } from 'lwc';
+import { LightningElement, track } from 'lwc';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
-import { refreshApex } from '@salesforce/apex';
 import getEmployeeProfile from '@salesforce/apex/EmployeeProfileController.getEmployeeProfile';
 import getEducationDetails from '@salesforce/apex/EmployeeProfileController.getEducationDetails';
 import uploadCertificate from '@salesforce/apex/EmployeeProfileController.uploadCertificate';
-import uploadProfilePhoto from '@salesforce/apex/EmployeeProfileController.uploadProfilePhoto';
 import deleteFile from '@salesforce/apex/EmployeeProfileController.deleteFile';
 import deleteEducationRecord from '@salesforce/apex/EmployeeProfileController.deleteEducationRecord';
-import getContactPhotoFiles from '@salesforce/apex/EmployeeProfileController.getContactPhotoFiles';
 
 export default class EmployeeProfile extends LightningElement {
-    @api currentPhotoUrl;
     @track employeeData;
     @track educationList = [];
     @track isLoading = true;
-    @track showPhotoUpload = false;
     @track showCertificateUpload = false;
     @track isUploadingCertificate = false;
-   
 
     @track certificateData = {
         name: '',
@@ -41,33 +35,16 @@ export default class EmployeeProfile extends LightningElement {
     connectedCallback() {
         this.loadEmployeeData();
         this.loadEducationData();
-         // Debug: Check what photos are linked to contact
-        this.debugContactPhotos();
     }
- debugContactPhotos() {
-        getContactPhotoFiles()
-            .then(photoInfo => {
-                console.log('=== CONTACT PHOTO DEBUG INFO ===');
-                photoInfo.forEach(info => console.log(info));
-                console.log('================================');
-            })
-            .catch(error => {
-                console.error('Error fetching photo debug info:', error);
-            });
-    }
+
     loadEmployeeData() {
-        console.log('=== Loading Employee Data ===');
         this.isLoading = true;
         getEmployeeProfile()
             .then(data => {
-                console.log('Employee data received:', data);
-                console.log('Photo URL:', data.photoUrl);
-                console.log('Has Photo:', data.hasPhoto);
                 this.employeeData = data;
                 this.isLoading = false;
             })
             .catch(error => {
-                console.error('Error loading employee data:', error);
                 this.showToast('Error', this.getErrorMessage(error), 'error');
                 this.isLoading = false;
             });
@@ -76,7 +53,14 @@ export default class EmployeeProfile extends LightningElement {
     loadEducationData() {
         getEducationDetails()
             .then(data => {
-                this.educationList = data;
+                // Add isExpanded property for collapsible attachments
+                this.educationList = data.map(edu => ({
+                    ...edu,
+                    isExpanded: false,
+                    chevronIcon: 'utility:chevronright',
+                    fileCount: edu.attachedFiles ? edu.attachedFiles.length : 0,
+                    hasFiles: edu.attachedFiles && edu.attachedFiles.length > 0
+                }));
             })
             .catch(error => {
                 this.showToast('Error', this.getErrorMessage(error), 'error');
@@ -89,34 +73,20 @@ export default class EmployeeProfile extends LightningElement {
 
     get displayPhotoUrl() {
         if (this.employeeData?.photoUrl) {
-            // Photo uploaded by HR from Contact record
-            // Add timestamp to prevent caching issues
             const timestamp = new Date().getTime();
-            const baseUrl = this.employeeData.photoUrl.split('&t=')[0];
-            return `${baseUrl}&t=${timestamp}`;
+            let baseUrl = this.employeeData.photoUrl;
+            baseUrl = baseUrl.replace(/[?&]t=\d+/g, '');
+            const separator = baseUrl.includes('?') ? '&' : '?';
+            return `${baseUrl}${separator}t=${timestamp}`;
         }
-        // Default avatar if HR hasn't uploaded a photo yet
-        return '/assets/images/profile_avatar_200.png';
-    }
- get hasHRUploadedPhoto() {
-        return this.employeeData?.hasPhoto === true;
+        return '/_slds/images/themes/oneSalesforce/theme-properties/profile_avatar_200.png';
     }
 
     get formattedAddress() {
         return this.employeeData?.address || 'Not provided';
     }
 
-    get formattedEmergencyContact() {
-        return this.employeeData?.emergencyContact || 'Not provided';
-    }
-
-    // FIXED: Inverted the validation logic
-    get isCertificateFormValid() {
-        return !(this.certificateData.name && 
-                 this.certificateData.type && 
-                 this.certificateData.base64);
-    }
- get uploadCertificateButtonLabel() {
+    get uploadCertificateButtonLabel() {
         return this.isUploadingCertificate ? 'Uploading...' : 'Upload Certificate';
     }
 
@@ -125,68 +95,27 @@ export default class EmployeeProfile extends LightningElement {
     }
 
     get isCertificateUploadDisabled() {
-        return this.isUploadingCertificate || 
-               !this.certificateData.name || 
-               !this.certificateData.type || 
-               !this.certificateData.base64;
-    }
-    /*handlePhotoUploadClick() {
-        this.showPhotoUpload = true;
+        return this.isUploadingCertificate ||
+            !this.certificateData.name ||
+            !this.certificateData.type ||
+            !this.certificateData.base64;
     }
 
-    handlePhotoUploadCancel() {
-        this.showPhotoUpload = false;
-        this.uploadedPhotoName = '';
-        // Reset file input
-        const fileInput = this.template.querySelector('#photoFileInput');
-        if (fileInput) {
-            fileInput.value = '';
-        }
-    }
-
-    handlePhotoFileChange(event) {
-        const file = event.target.files[0];
-        if (file) {
-            this.uploadedPhotoName = file.name;
-            
-            const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png'];
-            if (!allowedTypes.includes(file.type)) {
-                this.showToast('Error', 'Please upload JPG, JPEG, or PNG image only', 'error');
-                this.uploadedPhotoName = '';
-                event.target.value = '';
-                return;
+    // Toggle attachment visibility for a certificate card
+    toggleAttachments(event) {
+        const certId = event.currentTarget.dataset.id;
+        this.educationList = this.educationList.map(edu => {
+            if (edu.id === certId) {
+                const nowExpanded = !edu.isExpanded;
+                return {
+                    ...edu,
+                    isExpanded: nowExpanded,
+                    chevronIcon: nowExpanded ? 'utility:chevrondown' : 'utility:chevronright'
+                };
             }
-
-            if (file.size > 5242880) {
-                this.showToast('Error', 'File size should not exceed 5MB', 'error');
-                this.uploadedPhotoName = '';
-                event.target.value = '';
-                return;
-            }
-
-            const reader = new FileReader();
-            reader.onload = () => {
-                const base64 = reader.result.split(',')[1];
-                this.uploadPhoto(base64, file.name);
-            };
-            reader.readAsDataURL(file);
-        }
+            return edu;
+        });
     }
-
-    uploadPhoto(base64Data, fileName) {
-        uploadProfilePhoto({ base64Data, fileName })
-            .then(() => {
-                this.showToast('Success', 'Profile photo uploaded successfully', 'success');
-                this.showPhotoUpload = false;
-                this.uploadedPhotoName = '';
-                // Reload employee data to get new photo
-                this.loadEmployeeData();
-            })
-            .catch(error => {
-                this.showToast('Error', this.getErrorMessage(error), 'error');
-                this.uploadedPhotoName = '';
-            });
-    }*/
 
     handleAddCertificateClick() {
         this.resetCertificateForm();
@@ -201,7 +130,6 @@ export default class EmployeeProfile extends LightningElement {
     handleCertificateFieldChange(event) {
         const field = event.target.dataset.field;
         this.certificateData[field] = event.target.value;
-        // Force reactivity update
         this.certificateData = { ...this.certificateData };
     }
 
@@ -214,7 +142,7 @@ export default class EmployeeProfile extends LightningElement {
                 'application/msword',
                 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
             ];
-            
+
             if (!allowedTypes.includes(file.type)) {
                 this.showToast('Error', 'Please upload PDF, Image, or Word document only', 'error');
                 event.target.value = '';
@@ -233,7 +161,6 @@ export default class EmployeeProfile extends LightningElement {
             reader.onload = () => {
                 const base64 = reader.result.split(',')[1];
                 this.certificateData.base64 = base64;
-                // Force reactivity update
                 this.certificateData = { ...this.certificateData };
             };
             reader.readAsDataURL(file);
@@ -241,11 +168,12 @@ export default class EmployeeProfile extends LightningElement {
     }
 
     handleCertificateUpload() {
-        // FIXED: Added proper validation check
         if (!this.certificateData.name || !this.certificateData.type || !this.certificateData.base64) {
             this.showToast('Error', 'Please fill all required fields and upload a file', 'error');
             return;
         }
+
+        this.isUploadingCertificate = true;
 
         uploadCertificate({
             certificateName: this.certificateData.name,
@@ -256,20 +184,19 @@ export default class EmployeeProfile extends LightningElement {
             base64Data: this.certificateData.base64,
             fileName: this.certificateData.fileName
         })
-        .then(() => {
-             console.log('Certificate uploaded successfully. ID:', result);
-            this.showToast('Success', 'Certificate uploaded successfully', 'success');
-            this.showCertificateUpload = false;
-            this.resetCertificateForm();
-            this.isUploadingCertificate = false;
-            // Reload education data
-            this.loadEducationData();
-        })
-        .catch(error => {
-              console.error('Certificate upload error:', error);
-            this.showToast('Error', this.getErrorMessage(error), 'error');
-            this.isUploadingCertificate = false;
-        });
+            .then((result) => {
+                console.log('Certificate uploaded successfully. ID:', result);
+                this.showToast('Success', 'Certificate uploaded successfully', 'success');
+                this.showCertificateUpload = false;
+                this.resetCertificateForm();
+                this.isUploadingCertificate = false;
+                this.loadEducationData();
+            })
+            .catch(error => {
+                console.error('Certificate upload error:', error);
+                this.showToast('Error', this.getErrorMessage(error), 'error');
+                this.isUploadingCertificate = false;
+            });
     }
 
     resetCertificateForm() {
@@ -282,7 +209,6 @@ export default class EmployeeProfile extends LightningElement {
             fileName: '',
             base64: ''
         };
-        // Reset file input
         const fileInput = this.template.querySelector('.file-input');
         if (fileInput) {
             fileInput.value = '';
@@ -296,7 +222,7 @@ export default class EmployeeProfile extends LightningElement {
 
     handleFileDelete(event) {
         const contentDocumentId = event.currentTarget.dataset.fileid;
-        
+
         if (confirm('Are you sure you want to delete this file?')) {
             deleteFile({ contentDocumentId })
                 .then(() => {
@@ -311,7 +237,7 @@ export default class EmployeeProfile extends LightningElement {
 
     handleEducationDelete(event) {
         const educationId = event.currentTarget.dataset.id;
-        
+
         if (confirm('Are you sure you want to delete this certificate? All associated files will also be deleted.')) {
             deleteEducationRecord({ educationId })
                 .then(() => {

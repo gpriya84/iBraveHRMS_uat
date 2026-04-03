@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomLabels xmlns="http://soap.sforce.com/2006/04/metadata">
+    <labels>
+        <fullName>SarvamAI_API_Key</fullName>
+        <categories>AI</categories>
+        <language>en_US</language>
+        <protected>true</protected>
+        <shortDescription>Sarvam AI API Key for Voice Assistant</shortDescription>
+        <value>sk_ttdh8gxi_13zvAM9xLyvXWpxlVwuqgjHw</value>
+    </labels>
+    <labels>
+        <fullName>WhatsAppToken</fullName>
+        <categories>WhatsApp</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>WhatsApp Graph API Access Token (Permanent)</shortDescription>
+        <value>EAAeyLhX9FcYBQ5pNmVG4ZB8CxodDqkaTvAmNvnlvaeQzrrcMRJCcQbAOXVqaWF1ydAy3oQi2QxaBg5ZA4DOA9ZAN59T40rFA7eDiaVne4VnzJMcslMr6Tje8hZBpcGTwQRZAMUbuiSoyTa7d7RXVLOCItuwnAItRmuLQ5UHPL8CYjHKK5vojy9vz8xirGDty2hAZDZD</value>
+    </labels>
+    <labels>
+        <fullName>WHATSAPP_PHONE_ID</fullName>
+        <categories>WhatsApp</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>WhatsApp Business Phone Number ID</shortDescription>
+        <value>1013077571894313</value>
+    </labels>
+    <labels>
+        <fullName>WHATSAPP_VERIFY_TOKEN</fullName>
+        <categories>WhatsApp</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>WhatsApp Webhook Verify Token</shortDescription>
+        <value>WHATSAPPTOKEN</value>
+    </labels>
+    <labels>
+        <fullName>WHATSAPPACCESSTOKEN</fullName>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>WHATSAPPACCESSTOKEN</shortDescription>
+        <value>EAAGnJNUOpaYBO5GDEZCwRXYZB6RwtS4Kp6iZARtsMtSCzSXxZAYxPRXmHkdse6YQGe9fnZCmt3PuULnkZA0mpadKj5GScgzdo7AY8za69znQ26bUuO4Ix88vErKDXLPJccZBIYkAvQcxHxKcN1eyFKQdASSCs6OTXxVNjuoQBTbYDSJa8LXx0XS2wlxC9V6lICAPQZDZD</value>
+    </labels>
+    <labels>
+        <fullName>WHATSAPPSECRET</fullName>
+        <language>en_US</language>
+        <protected>true</protected>
+        <shortDescription>WHATSAPPSECRET</shortDescription>
+        <value>e42f20181e2df1877e587fdc14af22ec</value>
+    </labels>
+    <labels>
+        <fullName>WHATSAPPSECRET1</fullName>
+        <language>en_US</language>
+        <protected>true</protected>
+        <shortDescription>WHATSAPPSECRET1</shortDescription>
+        <value>e42f20181e2df1877e587fdc14af22ec</value>
+    </labels>
+    <labels>
+        <fullName>WHATSAPPSECRET_1</fullName>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>WHATSAPPSECRET 1</shortDescription>
+        <value>cfe0324d9ec6922acb0e58c374dcd646</value>
+    </labels>
+</CustomLabels>

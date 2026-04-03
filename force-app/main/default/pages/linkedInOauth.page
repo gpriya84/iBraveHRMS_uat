@@ -1,0 +1,116 @@
+<apex:page controller="LinkedInOAuthController" sidebar="false">
+    <apex:sectionHeader title="LinkedIn Integration" subtitle="OAuth 2.0 Authorization"/>
+    
+    <apex:form >
+        <apex:pageBlock title="LinkedIn OAuth Integration">
+            
+            <!-- Display Messages -->
+            <apex:pageMessages id="msgs"/>
+            
+            <!-- Token Status & Refresh (Show when token exists) -->
+            <apex:pageBlockSection title="Token Management" 
+                                 columns="1" 
+                                 id="tokenStatus"
+                                 rendered="{!linkedInInfoList.size > 0}">
+                <apex:pageBlockSectionItem >
+                    <apex:outputLabel value="Token Status:" style="font-weight:bold;"/>
+                    <apex:outputPanel >
+                        <apex:outputText value="{!tokenExpiryInfo}" 
+                                       style="margin-right:15px; font-weight:bold; {!IF(isTokenExpired, 'color:red;', IF(isTokenExpiringSoon, 'color:orange;', 'color:green;'))}"/>
+                        <apex:commandButton value="🔄 Refresh Token" 
+                                          action="{!doRefreshToken}" 
+                                          title="Click to refresh your LinkedIn access token"
+                                          style="background:#28a745; color:white; padding:8px 16px; font-weight:bold; border:none; border-radius:5px; cursor:pointer;"/>
+                    </apex:outputPanel>
+                </apex:pageBlockSectionItem>
+                
+                <apex:pageBlockSectionItem rendered="{!isTokenExpiringSoon}">
+                    <apex:outputPanel layout="block" style="padding:10px; background:#fff3cd; border:1px solid #ffc107; border-radius:5px; margin-top:10px;">
+                        <apex:outputText value="⚠️ Your token will expire soon. Click 'Refresh Token' to renew it without re-authorizing." 
+                                       style="color:#856404; font-weight:bold;"/>
+                    </apex:outputPanel>
+                </apex:pageBlockSectionItem>
+            </apex:pageBlockSection>
+            
+            <!-- STEP 1: Authorization (Only show if no code received) -->
+            <apex:pageBlockSection title="STEP 1: Authorize with LinkedIn" 
+                                 columns="1" 
+                                 rendered="{!isCode}">
+                <apex:pageBlockSectionItem >
+                    <apex:outputPanel layout="block" style="padding:10px; background:#f0f8ff; border:1px solid #1e90ff; border-radius:5px;">
+                        <apex:outputText value="Click the button below to authorize this application with LinkedIn." 
+                                       style="display:block; margin-bottom:10px;"/>
+                        <apex:commandButton value="🔗 Start LinkedIn Authorization" 
+                                          action="{!doGetAuthorizationCode}" 
+                                          style="background:#0077B5; color:white; padding:10px 20px; font-weight:bold; border:none; border-radius:5px;"/>
+                    </apex:outputPanel>
+                </apex:pageBlockSectionItem>
+            </apex:pageBlockSection>
+            
+            <!-- STEP 2: Exchange Code for Token (Only show after redirect) -->
+            <apex:pageBlockSection title="STEP 2: Exchange Authorization Code for Access Token" 
+                                 columns="1" 
+                                 rendered="{!NOT(isCode)}">
+                <apex:pageBlockSectionItem >
+                    <apex:outputPanel layout="block" style="padding:10px; background:#fff8dc; border:1px solid #ffa500; border-radius:5px;">
+                        <apex:outputText value="Authorization code received! Click below to get your access token." 
+                                       style="display:block; margin-bottom:10px;"/>
+                        <apex:commandButton value="🔄 Get Access Token" 
+                                          action="{!doGetAccessToken}" 
+                                          reRender="msgs,tokenStatus,step3,step4"
+                                          style="background:#28a745; color:white; padding:10px 20px; font-weight:bold; border:none; border-radius:5px;"/>
+                    </apex:outputPanel>
+                </apex:pageBlockSectionItem>
+            </apex:pageBlockSection>
+            
+            <!-- STEP 3: Get Basic Info (Show after token is obtained) -->
+            <apex:pageBlockSection title="Get Basic Information" 
+                                 columns="1" 
+                                 id="step3"
+                                 rendered="{!linkedInInfoList.size > 0}">
+                <apex:pageBlockSectionItem >
+                    <apex:outputPanel >
+                        <apex:commandButton value="👤 Get Basic Info" 
+                                          action="{!doFetchBasicInfo}" 
+                                          reRender="msgs,basicInfoDisplay"
+                                          style="background:#0077B5; color:white; padding:10px 20px; font-weight:bold; border:none; border-radius:5px;"/>
+                    </apex:outputPanel>
+                </apex:pageBlockSectionItem>
+                
+                <apex:pageBlockSectionItem id="basicInfoDisplay" rendered="{!NOT(ISBLANK(BasicInfo))}">
+                    <apex:outputLabel value="User Information:" style="font-weight:bold;"/>
+                    <apex:outputText value="{!BasicInfo}" style="font-size:14px; color:#333;"/>
+                </apex:pageBlockSectionItem>
+            </apex:pageBlockSection>
+            
+            <!-- STEP 4: Share Post (Show after token is obtained) -->
+            <apex:pageBlockSection title="Share Post on LinkedIn" 
+                                 columns="1" 
+                                 id="step4"
+                                 rendered="{!linkedInInfoList.size > 0}">
+                <apex:pageBlockSectionItem >
+                    <apex:outputPanel >
+                        <apex:commandButton value="📤 Share Post on LinkedIn" 
+                                          action="{!doSharePostOnLinkedIn}" 
+                                          reRender="msgs,postDisplay"
+                                          style="background:#0077B5; color:white; padding:10px 20px; font-weight:bold; border:none; border-radius:5px;"/>
+                    </apex:outputPanel>
+                </apex:pageBlockSectionItem>
+                
+                <apex:pageBlockSectionItem id="postDisplay" rendered="{!NOT(ISBLANK(urlToSharedPost))}">
+                    <apex:outputLabel value="Posted Successfully:" style="font-weight:bold;"/>
+                    <apex:outputLink value="{!urlToSharedPost}" target="_blank" style="color:#0077B5;">
+                        View Post on LinkedIn →
+                    </apex:outputLink>
+                </apex:pageBlockSectionItem>
+            </apex:pageBlockSection>
+            
+        </apex:pageBlock>
+    </apex:form>
+    
+    <style>
+        .pbSubsection {
+            margin: 10px 0;
+        }
+    </style>
+</apex:page>

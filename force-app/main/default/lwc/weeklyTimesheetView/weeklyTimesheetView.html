@@ -279,6 +279,17 @@
             </div>
         </div>
      
+        <!-- Approval Info Banner: shown only when some entries are already approved -->
+        <template if:true={showApprovedBanner}>
+            <div class="approval-info-banner">
+                <span class="banner-icon">ℹ️</span>
+                <span>
+                    <strong>{approvedEntriesCount}</strong> entr(ies) already <strong>Approved</strong> will be skipped —
+                    only <strong>{pendingEntriesCount}</strong> pending entr(ies) will be sent to your manager.
+                </span>
+            </div>
+        </template>
+
         <!-- Timesheet Table -->
          <div class="table-container">
         <table class="data-table">
@@ -287,11 +298,11 @@
                     <th>Date</th>
                     <th>Project</th>
                     <th>Task</th>
-                    <th>Description</th>
                     <th>Regular Hours</th>
                     <th>Overtime Hours</th>
                     <th>Total Hours</th>
                     <th>Approval Status</th>
+                    <th>Action</th>
                 </tr>
             </thead>
             <tbody>
@@ -306,13 +317,24 @@
                             </td>
                             <td>{entry.project}</td>
                             <td>{entry.task}</td>
-                            <td>{entry.description}</td>
                             <td class="hours-cell">{entry.hours}</td>
                             <td class="hours-cell">{entry.overtime}</td>
                             <td class="hours-cell total-hours">{entry.totalHours}</td>
                             <td>
-                                
                                 <span class={entry.statusClass}>{entry.approvalStatus}</span>
+                            </td>
+                            <td class="action-cell">
+                                <template if:false={entry.isApproved}>
+                                    <lightning-button-icon
+                                        icon-name="utility:edit"
+                                        alternative-text="Edit Entry"
+                                        title="Edit Entry"
+                                        onclick={handleEditClick}
+                                        value={entry.id}
+                                        size="x-small"
+                                        variant="border-filled">
+                                    </lightning-button-icon>
+                                </template>
                             </td>
                         </tr>
                     </template>
@@ -322,7 +344,7 @@
                             <strong>Week Total: {weekTotalHours} hours</strong>
                             <span class="total-breakdown">(Regular: {weekRegularHours}h, Overtime: {weekOvertimeHours}h)</span>
                         </td>
-                        <td colspan="7"></td>
+                        <td colspan="6"></td>
                     </tr>
                 </template>
                 <template if:false={weeklyEntries.length}>

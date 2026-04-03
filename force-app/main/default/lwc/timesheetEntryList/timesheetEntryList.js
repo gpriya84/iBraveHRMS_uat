@@ -1,4 +1,4 @@
-import { LightningElement, track, api,wire } from 'lwc';
+import { LightningElement, track, api, wire } from 'lwc';
 
 
 export default class TimesheetEntryList extends LightningElement {
@@ -15,7 +15,7 @@ export default class TimesheetEntryList extends LightningElement {
     get paginatedEntries() {
         const start = (this.currentPage - 1) * this.pageSize;
         return this.entries.slice(start, start + this.pageSize);
-      
+
     }
 
     // Getters for pagination button disabled state
@@ -50,14 +50,14 @@ export default class TimesheetEntryList extends LightningElement {
                 Id: entry.id,
                 Date__c: entry.date,
                 Project__c: entry.projectId,
-                Task__c: entry.task,
+                Tasks__c: entry.task,
                 Start_Time__c: entry.startTime,
                 End_Time__c: entry.endTime,
                 Regular_Hours__c: entry.hours,
                 Overtime_Hours__c: entry.overtime,
                 Status__c: entry.status,
                 Approval_Status__c: entry.approvalStatus || 'Draft',
-                Billing_Status__c: entry.employmentStatus, 
+                Billing_Status__c: entry.employmentStatus,
                 Description__c: entry.description,
                 // Include any other fields needed by the modal
                 project: entry.project,
@@ -67,14 +67,14 @@ export default class TimesheetEntryList extends LightningElement {
                 overtime: entry.overtime,
                 date: entry.date
             };
-        this.dispatchEvent(new CustomEvent('editentry', {
-            detail: { entry },
-            bubbles: true,
-            composed: true
-        }));
+            this.dispatchEvent(new CustomEvent('editentry', {
+                detail: { entry: entryToEdit },
+                bubbles: true,
+                composed: true
+            }));
+        }
     }
-}
-    
+
     deleteEntry(event) {
         const entryId = event.target.dataset.id;
         this.dispatchEvent(new CustomEvent('refreshentries', {
@@ -83,5 +83,5 @@ export default class TimesheetEntryList extends LightningElement {
             composed: true
         }));
     }
-   
+
 }

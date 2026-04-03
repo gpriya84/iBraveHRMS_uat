@@ -5,17 +5,62 @@ import getDashboardStats from '@salesforce/apex/TimesheetAdminController.getDash
 import getTimesheetEntries from '@salesforce/apex/TimesheetAdminController.getTimesheetEntries';
 import searchFilterOptions from '@salesforce/apex/TimesheetAdminController.searchFilterOptions';
 import getFilterOptions from '@salesforce/apex/TimesheetAdminController.getFilterOptions';
+import getAdminTimesheetSummary from '@salesforce/apex/TimesheetAdminController.getAdminTimesheetSummary';
 
 export default class AdminTimesheetManagement extends LightningElement {
     
     @track stats = {
         totalHours: 0,
+        targetHours: 0,
         pendingApprovals: 0,
+        pendingHours: 0,
         approvedHours: 0,
         rejectedEntries: 0,
+        rejectedHours: 0,
         totalEmployees: 0,
-        activeProjects: 0
+        totalLeaveHours: 0,
+        totalLeaveDays: 0,
+        avgProductivity: 0
     };
+
+    @track employeeProductivity = [];
+    @track tsSummaryRows = [];
+    @track tsSummaryLoading = false;
+    summaryView = 'monthly'; // 'today' | 'weekly' | 'monthly'
+
+    // Drill-down UI state
+    @track selectedDrillEmployee = null;
+    @track drillEntries = [];
+    @track drillProjectSummary = [];
+    
+    get showDrillDown() { return this.selectedDrillEmployee != null; }
+
+    get tsBtnToday()   { return this.summaryView === 'today'   ? 'sv-btn sv-btn-active' : 'sv-btn'; }
+    get tsBtnWeekly()  { return this.summaryView === 'weekly'  ? 'sv-btn sv-btn-active' : 'sv-btn'; }
+    get tsBtnMonthly() { return this.summaryView === 'monthly' ? 'sv-btn sv-btn-active' : 'sv-btn'; }
+
+    get hasTsSummaryRows() { return this.tsSummaryRows.length > 0; }
+
+    // Totals row for footer
+    get tsTotalLogBill()    { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.loggedBillable,   0).toFixed(2)); }
+    get tsTotalLogNonBill() { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.loggedNonBillable,0).toFixed(2)); }
+    get tsTotalLogShadow()  { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.loggedShadow,    0).toFixed(2)); }
+    get tsTotalLogged()     { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.loggedTotal,     0).toFixed(2)); }
+    get tsTotalAppBill()    { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.approvedBillable,   0).toFixed(2)); }
+    get tsTotalAppNonBill() { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.approvedNonBillable,0).toFixed(2)); }
+    get tsTotalAppShadow()  { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.approvedShadow,    0).toFixed(2)); }
+    get tsTotalApproved()   { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.approvedTotal,    0).toFixed(2)); }
+    get tsTotalRejBill()    { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.rejectedBillable,   0).toFixed(2)); }
+    get tsTotalRejNonBill() { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.rejectedNonBillable,0).toFixed(2)); }
+    get tsTotalRejShadow()  { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.rejectedShadow,    0).toFixed(2)); }
+    get tsTotalRejected()   { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.rejectedTotal,   0).toFixed(2)); }
+    get tsTotalLeave()      { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.leaveHours,      0).toFixed(2)); }
+    get tsTotalTarget()     { return this.formatHrs(this.tsSummaryRows.reduce((a,r) => a + r.targetHours,     0).toFixed(2)); }
+    get tsAvgProd() {
+        if (!this.tsSummaryRows.length) return '0%';
+        const avg = this.tsSummaryRows.reduce((a,r) => a + r.productivityRate, 0) / this.tsSummaryRows.length;
+        return avg.toFixed(1) + '%';
+    }
     
 @track employeeSearch = '';
 @track departmentSearch = '';
@@ -44,15 +89,34 @@ export default class AdminTimesheetManagement extends LightningElement {
     selectedStatus = '';
     searchTerm = '';
   // Pagination properties
-    pageSize = 5;
-    currentPage = 1;
-    totalPages = 1;
-    pageNumbers = [];
+    pageSize = 10;
+    
+    // Summary Pagination
+    sumCurrentPage = 1;
+    sumTotalPages = 1;
+    @track sumPageNumbers = [];
+    @track paginatedSummaryRows = [];
+
+    // Drill-Down Pagination
+    drillCurrentPage = 1;
+    drillTotalPages = 1;
+    @track drillPageNumbers = [];
+    @track paginatedDrillEntries = [];
+
+    get pageSizeOptions() {
+        return [
+            { label: '5', value: '5' },
+            { label: '10', value: '10' },
+            { label: '20', value: '20' },
+            { label: '50', value: '50' }
+        ];
+    }
 
     currentMonth = new Date().getMonth();
     currentYear = new Date().getFullYear();
     currentWeekStart = null;
-    viewMode = 'monthly'; // 'monthly' or 'weekly'
+    currentDate = new Date();
+    viewMode = 'monthly'; // 'monthly', 'weekly', or 'daily'
 
     isLoading = false;
     selectedEntryId = '';
@@ -85,6 +149,8 @@ export default class AdminTimesheetManagement extends LightningElement {
             const endStr = this.formatShortDate(weekEnd);
             
             return `${startStr} - ${endStr}`;
+        } else if (this.viewMode === 'daily') {
+            return this.formatFullDate(this.currentDate);
         } else {
             const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 
                                'July', 'August', 'September', 'October', 'November', 'December'];
@@ -93,7 +159,9 @@ export default class AdminTimesheetManagement extends LightningElement {
     }
 
     get viewModeLabel() {
-        return this.viewMode === 'weekly' ? 'Switch to Monthly' : 'Switch to Weekly';
+        if (this.viewMode === 'monthly') return 'Switch to Weekly';
+        if (this.viewMode === 'weekly') return 'Switch to Daily';
+        return 'Switch to Monthly';
     }
 
     get hasEntries() {
@@ -148,6 +216,27 @@ get hasActiveFilters() {
         }
     }
 
+    get actualStartDate() {
+        if (this.viewMode === 'daily') {
+            return this.formatDateForAPI(this.currentDate);
+        }
+        return this.startDate;
+    }
+
+    get actualEndDate() {
+        let date;
+        if (this.viewMode === 'daily') {
+            date = this.currentDate;
+        } else {
+            date = this.endDate;
+        }
+        
+        // Cap at today for productivity calculations if the range extends into the future
+        const apiDate = typeof date === 'string' ? date : this.formatDateForAPI(date);
+        const todayStr = this.formatDateForAPI(new Date());
+        return apiDate > todayStr ? todayStr : apiDate;
+    }
+
     // Format date to YYYY-MM-DD for API calls
     formatDateForAPI(date) {
         const year = date.getFullYear();
@@ -195,33 +284,72 @@ get hasActiveFilters() {
     async loadData() {
         this.isLoading = true;
         try {
-            const [statsData, entriesData] = await Promise.all([
+            const [statsData, entriesData, summaryData] = await Promise.all([
                 getDashboardStats({ 
-                    startDate: this.startDate, 
-                    endDate: this.endDate 
+                    startDate: this.actualStartDate, 
+                    endDate: this.actualEndDate 
                 }),
                 getTimesheetEntries({
-                    startDate: this.startDate,
-                    endDate: this.endDate,
+                    startDate: this.actualStartDate,
+                    endDate: this.actualEndDate,
                     employeeFilter: this.selectedEmployee,
                     departmentFilter: this.selectedDepartment,
                     projectFilter: this.selectedProject,
                     statusFilter: this.selectedStatus
+                }),
+                getAdminTimesheetSummary({
+                    startDateStr: this.actualStartDate,
+                    endDateStr: this.actualEndDate,
+                    departmentFilter: this.selectedDepartment,
+                    employeeFilter: this.selectedEmployee
                 })
-                
             ]);
             console.log('Stats received:', statsData);
-            console.log('Entries received:', entriesData.length, 'entries');
-            console.log('Entries data:', entriesData);
+            console.log('Entries received:', entriesData.length);
+            console.log('Summary rows:', summaryData.length);
 
             this.stats = statsData;
             this.allEntries = entriesData.map(entry => ({
                 ...entry,
                 statusClass: this.getStatusClass(entry.status)
             }));
+            this.tsSummaryRows = summaryData.map(row => ({
+                ...row,
+                initials: this.getInitials(row.name),
+                loggedBillableDisplay:    this.formatHrs(row.loggedBillable),
+                loggedNonBillableDisplay: this.formatHrs(row.loggedNonBillable),
+                loggedShadowDisplay:      this.formatHrs(row.loggedShadow),
+                loggedTotalDisplay:       this.formatHrs(row.loggedTotal),
+                approvedBillableDisplay:    this.formatHrs(row.approvedBillable),
+                approvedNonBillableDisplay: this.formatHrs(row.approvedNonBillable),
+                approvedShadowDisplay:      this.formatHrs(row.approvedShadow),
+                approvedTotalDisplay:       this.formatHrs(row.approvedTotal),
+                rejectedBillableDisplay:    this.formatHrs(row.rejectedBillable),
+                rejectedNonBillableDisplay: this.formatHrs(row.rejectedNonBillable),
+                rejectedShadowDisplay:      this.formatHrs(row.rejectedShadow),
+                rejectedTotalDisplay:       this.formatHrs(row.rejectedTotal),
+                prodBillableDisplay:    row.prodBillable    + '%',
+                prodNonBillableDisplay: row.prodNonBillable + '%',
+                prodShadowDisplay:      row.prodShadow      + '%',
+                prodTotalDisplay:       row.productivityRate + '%',
+                prodTotalClass:         this.getProdClass(row.productivityRate),
+                targetDisplay:          this.formatHrs(row.targetHours),
+                leaveDisplay:           this.formatHrs(row.leaveHours),
+                leaveDaysDisplay:       row.leaveDays + 'd'
+            }));
+            
+            this.sumCurrentPage = 1;
+            this.updateSumPagination();
+
             this.applyFilters();
-            this.currentPage = 1;
-            this.updatePagination();
+            
+            // If a drill down is active, refresh its data
+            if (this.selectedDrillEmployee) {
+                this.drillEntries = this.allEntries.filter(e => e.employeeName === this.selectedDrillEmployee);
+                this.calculateProjectSummary(this.drillEntries);
+                this.drillCurrentPage = 1;
+                this.updateDrillPagination();
+            }
 
             if (this.filteredEntries.length === 0) {
                 console.warn('No entries found after filtering');
@@ -287,7 +415,23 @@ get hasActiveFilters() {
         }
     }
 
-    // Get CSS class for status badge
+    formatHrs(val) {
+        if (!val || val === 0) return '—';
+        return val + 'h';
+    }
+
+    getInitials(name) {
+        if (!name) return '?';
+        return name.split(' ').map(w => w[0]).join('').substring(0, 2).toUpperCase();
+    }
+
+    getProdClass(pct) {
+        if (pct >= 90) return 'prod-total-chip prod-high';
+        if (pct >= 75) return 'prod-total-chip prod-medium';
+        return 'prod-total-chip prod-low';
+    }
+
+    // Get CSS class for status badges
     getStatusClass(status) {
         const classes = {
             'Pending': 'status-pending',
@@ -297,11 +441,112 @@ get hasActiveFilters() {
         return classes[status] || 'status-pending';
     }
 
+    // Get CSS class for productivity
+    getProductivityClass(pct) {
+        if (pct >= 90) return 'prod-high';
+        if (pct >= 75) return 'prod-medium';
+        return 'prod-low';
+    }
+
+    // Summary view toggle (Today / Week / Month)
+    handleSummaryViewChange(event) {
+        const view = event.target.dataset.view;
+        this.summaryView = view;
+        
+        // Sync with main viewMode
+        if (view === 'today') {
+            this.viewMode = 'daily';
+            this.currentDate = new Date(); // Reset to today
+        } else if (view === 'weekly') {
+            this.viewMode = 'weekly';
+            this.currentWeekStart = this.getWeekStartDate(new Date()); // Reset to current week
+        } else if (view === 'monthly') {
+            this.viewMode = 'monthly';
+            const today = new Date();
+            this.currentMonth = today.getMonth();
+            this.currentYear = today.getFullYear();
+        }
+        
+        this.loadData();
+    }
+
+    // Drill-Down handlers
+    handleEmployeeClick(event) {
+        const empName = event.currentTarget.dataset.name;
+        if (!empName) return;
+
+        this.selectedDrillEmployee = empName;
+        // Filter entries
+        this.drillEntries = this.allEntries.filter(e => e.employeeName === empName);
+        this.calculateProjectSummary(this.drillEntries);
+        this.drillCurrentPage = 1;
+        this.updateDrillPagination();
+        
+        // Scroll to drill-down panel
+        setTimeout(() => {
+            const panel = this.template.querySelector('.drill-panel');
+            if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 100);
+    }
+
+    closeDrillDown() {
+        this.selectedDrillEmployee = null;
+        this.drillEntries = [];
+        this.drillProjectSummary = [];
+    }
+
+    calculateProjectSummary(entries) {
+        const projMap = {};
+        
+        entries.forEach(e => {
+            const proj = e.projectName || 'N/A';
+            const bill = e.billingStatus ? e.billingStatus.toLowerCase().trim() : 'billable';
+            const status = e.status ? e.status.toLowerCase() : '';
+            
+            const isBill = bill === 'billable';
+            const isNonB = bill.includes('non') || bill === 'non-billable';
+            const displayBill = isBill ? 'Billable' : (isNonB ? 'Non-Billable' : 'Shadow');
+            
+            const key = proj + '|' + displayBill;
+            
+            if(!projMap[key]) {
+                projMap[key] = {
+                    id: key,
+                    projectName: proj,
+                    billingStatus: displayBill,
+                    billClass: isBill ? 'bill-pill billable' : (isNonB ? 'bill-pill nonbg' : 'bill-pill shadow'),
+                    logged: 0,
+                    approved: 0,
+                    rejected: 0
+                };
+            }
+            
+            const hrs = e.hours || 0;
+            projMap[key].logged += hrs;
+            
+            if(status.includes('approved')) {
+                projMap[key].approved += hrs;
+            } else if (status.includes('rejected')) {
+                projMap[key].rejected += hrs;
+            }
+        });
+        
+        this.drillProjectSummary = Object.values(projMap).map(p => ({
+            ...p,
+            loggedDisplay: this.formatHrs(p.logged),
+            approvedDisplay: this.formatHrs(p.approved),
+            rejectedDisplay: this.formatHrs(p.rejected)
+        })).sort((a,b) => a.projectName.localeCompare(b.projectName));
+    }
+
     // Navigation handlers
     handlePreviousMonth() {
         if (this.viewMode === 'weekly') {
             this.currentWeekStart = new Date(this.currentWeekStart);
             this.currentWeekStart.setDate(this.currentWeekStart.getDate() - 7);
+        } else if (this.viewMode === 'daily') {
+            this.currentDate = new Date(this.currentDate);
+            this.currentDate.setDate(this.currentDate.getDate() - 1);
         } else {
             if (this.currentMonth === 0) {
                 this.currentMonth = 11;
@@ -317,6 +562,9 @@ get hasActiveFilters() {
         if (this.viewMode === 'weekly') {
             this.currentWeekStart = new Date(this.currentWeekStart);
             this.currentWeekStart.setDate(this.currentWeekStart.getDate() + 7);
+        } else if (this.viewMode === 'daily') {
+            this.currentDate = new Date(this.currentDate);
+            this.currentDate.setDate(this.currentDate.getDate() + 1);
         } else {
             if (this.currentMonth === 11) {
                 this.currentMonth = 0;
@@ -328,14 +576,19 @@ get hasActiveFilters() {
         this.loadData();
     }
 
-    // Toggle between weekly and monthly view
+    // Toggle between view modes
     handleMonthViewToggle() {
         if (this.viewMode === 'monthly') {
             this.viewMode = 'weekly';
-            const today = new Date();
-            this.currentWeekStart = this.getWeekStartDate(today);
+            this.summaryView = 'weekly';
+            this.currentWeekStart = this.getWeekStartDate(new Date());
+        } else if (this.viewMode === 'weekly') {
+            this.viewMode = 'daily';
+            this.summaryView = 'today';
+            this.currentDate = new Date();
         } else {
             this.viewMode = 'monthly';
+            this.summaryView = 'monthly';
             const today = new Date();
             this.currentMonth = today.getMonth();
             this.currentYear = today.getFullYear();
@@ -408,40 +661,58 @@ handleApplyFilters() {
         this.loadData();
     }
     
-// Pagination handlers
-    handleFirstPage() {
-        this.currentPage = 1;
-        this.updatePagination();
-    }
+// Summary Pagination Handlers
+    get sumDisablePrev() { return this.sumCurrentPage <= 1; }
+    get sumDisableNext() { return this.sumCurrentPage >= this.sumTotalPages; }
 
-    handlePreviousPage() {
-        if (this.canPreviousPage) {
-            this.currentPage--;
-            this.updatePagination();
+    updateSumPagination() {
+        this.sumTotalPages = Math.ceil(this.tsSummaryRows.length / this.pageSize) || 1;
+        const start = (this.sumCurrentPage - 1) * this.pageSize;
+        this.paginatedSummaryRows = this.tsSummaryRows.slice(start, start + this.pageSize);
+        
+        this.sumPageNumbers = [];
+        for (let i = 1; i <= this.sumTotalPages; i++) {
+            this.sumPageNumbers.push({ number: i, variant: i === this.sumCurrentPage ? 'brand' : 'neutral' });
         }
     }
 
-    handlePageSelect(event) {
-        this.currentPage = parseInt(event.currentTarget.dataset.page, 10);
-        this.updatePagination();
+    handleSumFirst() { this.sumCurrentPage = 1; this.updateSumPagination(); }
+    handleSumPrev() { if(!this.sumDisablePrev) { this.sumCurrentPage--; this.updateSumPagination(); } }
+    handleSumNext() { if(!this.sumDisableNext) { this.sumCurrentPage++; this.updateSumPagination(); } }
+    handleSumLast() { this.sumCurrentPage = this.sumTotalPages; this.updateSumPagination(); }
+    handleSumPage(event) {
+        this.sumCurrentPage = parseInt(event.currentTarget.dataset.page, 10);
+        this.updateSumPagination();
     }
 
-    handleNextPage() {
-        if (this.canNextPage) {
-            this.currentPage++;
-            this.updatePagination();
+// Drill-Down Pagination Handlers
+    get drillDisablePrev() { return this.drillCurrentPage <= 1; }
+    get drillDisableNext() { return this.drillCurrentPage >= this.drillTotalPages; }
+
+    updateDrillPagination() {
+        this.drillTotalPages = Math.ceil(this.drillEntries.length / this.pageSize) || 1;
+        const start = (this.drillCurrentPage - 1) * this.pageSize;
+        this.paginatedDrillEntries = this.drillEntries.slice(start, start + this.pageSize);
+        
+        this.drillPageNumbers = [];
+        for (let i = 1; i <= this.drillTotalPages; i++) {
+            this.drillPageNumbers.push({ number: i, variant: i === this.drillCurrentPage ? 'brand' : 'neutral' });
         }
     }
 
-    handleLastPage() {
-        this.currentPage = this.totalPages;
-        this.updatePagination();
+    handleDrillFirst() { this.drillCurrentPage = 1; this.updateDrillPagination(); }
+    handleDrillPrev() { if(!this.drillDisablePrev) { this.drillCurrentPage--; this.updateDrillPagination(); } }
+    handleDrillNext() { if(!this.drillDisableNext) { this.drillCurrentPage++; this.updateDrillPagination(); } }
+    handleDrillLast() { this.drillCurrentPage = this.drillTotalPages; this.updateDrillPagination(); }
+    handleDrillPage(event) {
+        this.drillCurrentPage = parseInt(event.currentTarget.dataset.page, 10);
+        this.updateDrillPagination();
     }
 
     handlePageSizeChange(event) {
         this.pageSize = parseInt(event.detail.value, 10);
-        this.currentPage = 1;
-        this.updatePagination();
+        this.sumCurrentPage = 1; this.updateSumPagination();
+        this.drillCurrentPage = 1; this.updateDrillPagination();
     }
 
 

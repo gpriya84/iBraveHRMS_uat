@@ -52,18 +52,17 @@ wiredEntries(result) {
             id: entry.Id,
             date: entry.Date__c,
             day: this.getDayOfWeek(entry.Date__c),
-            project: entry.Project__r ? entry.Project__r.Name : '',
+            project: entry.Project__r ? (entry.Related_Project__r ? `${entry.Project__r.Name} (${entry.Related_Project__r.Name})` : entry.Project__r.Name) : '',
             projectId: entry.Project__c,
             startTime: this.formatTime(entry.Start_Time__c),
             endTime: this.formatTime(entry.End_Time__c),
             hours: entry.Regular_Hours__c || 0,
             overtime: entry.Overtime_Hours__c || 0,
             status: entry.Status__c,
-            task: entry.Task__c,
+            task: entry.Tasks__c,
             approvalStatus: entry.Approval_Status__c || 'Draft',
             statusClass: this.getStatusClass(entry.Status__c),
             employmentStatus: entry.Billing_Status__c, 
-            description: entry.Description__c,
             approvalStatusClass: this.getApprovalStatusClass(entry.Approval_Status__c)
         }));
     } else if (error) {

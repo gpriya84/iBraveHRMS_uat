@@ -17,6 +17,7 @@
                             type="date" 
                             label="Date"
                             value={row.date}
+                            max={maxDate}
                             data-index={index}
                             data-field="date"
                             onchange={handleRowChange}>
@@ -222,109 +223,85 @@
         </lightning-modal-header>
 
         <lightning-modal-body>
+            <template if:true={warningMessage}>
+                <div class="warning-banner">
+                    <lightning-icon icon-name="utility:warning" variant="warning" size="x-small"></lightning-icon>
+                    <span>{warningMessage}</span>
+                </div>
+            </template>
             <template if:true={errorMessage}>
                 <div class="error-banner">
                     <lightning-icon icon-name="utility:error" variant="inverse" size="x-small"></lightning-icon>
                     <span>{errorMessage}</span>
                 </div>
             </template>
-
             <div class="horizontal-scroll-container">
                 <template for:each={rows} for:item="row" for:index="index">
                     <div class="row-block" key={row.clientKey}>
-                        <lightning-button-icon 
-                            icon-name="utility:delete"
-                            alternative-text="Delete row"
-                            class="delete-button"
-                            variant="border-filled"
-                            onclick={deleteRow}
-                            data-index={index}>
+                        <lightning-button-icon icon-name="utility:delete" alternative-text="Delete row"
+                            class="delete-button" variant="border-filled" onclick={deleteRow} data-index={index}>
                         </lightning-button-icon>
 
-                        <lightning-input 
-                            class="form-input"
-                            type="date" 
-                            label="Date"
-                            value={row.date}
-                            data-index={index}
-                            data-field="date"
-                            onchange={handleRowChange}>
+                        <lightning-input class="form-input date-field" type="date" label="Date" value={row.date}
+                            max={maxDate} data-index={index} data-field="date" onchange={handleRowChange} required
+                            message-when-value-missing="Please select a date">
                         </lightning-input>
 
-                        <lightning-combobox 
-                            class="form-input"
-                            label="Project *"
-                            value={row.projectId}
-                            options={projectOptions}
-                            placeholder="Select Project"
-                            data-index={index}
-                            data-field="projectId"
-                            onchange={handleRowChange}>
+                        <lightning-combobox class="form-input project-field" label="Project" value={row.projectId}
+                            options={projectOptions} placeholder="Select Project" data-index={index}
+                            data-field="projectId" onchange={handleRowChange} required
+                            message-when-value-missing="Please select a project">
                         </lightning-combobox>
 
-                        <div class="grid-2-col">
-                            <lightning-combobox 
-                                class="form-input"
-                                label="Status *"
-                                value={row.status}
-                                options={statusOptions}
-                                placeholder="Select"
-                                data-index={index}
-                                data-field="status"
-                                onchange={handleRowChange}>
+                        <template lwc:if={row.relatedOptions.length}>
+                            <lightning-combobox class="form-input related-project-field" label="Related Project"
+                                value={row.relatedProjectId} options={row.relatedOptions}
+                                placeholder="Select Related Project" data-index={index} data-field="relatedProjectId"
+                                onchange={handleRowChange} required
+                                message-when-value-missing="Please select a related project">
                             </lightning-combobox>
-                            <lightning-input 
-                                class="form-input"
-                                label="Billing Status"
-                                value={row.employmentStatus}
+                        </template>
+
+                        <div class="grid-2-col status-row">
+                            <lightning-combobox class="form-input status-field" label="Status" value={row.status}
+                                options={statusOptions} placeholder="Select" data-index={index} data-field="status"
+                                onchange={handleRowChange} required message-when-value-missing="Please select a status">
+                            </lightning-combobox>
+                            <lightning-input class="form-input" label="Billing Status" value={row.employmentStatus}
                                 disabled>
                             </lightning-input>
                         </div>
 
                         <div class="time-section">
-                            <div class="grid-2-col">
-                                <lightning-input 
-                                    class="form-input"
-                                    type="time" 
-                                    label="Start"
-                                    value={row.startTime}
-                                    data-index={index}
-                                    data-field="startTime"
-                                    onchange={handleRowChange}>
-                                </lightning-input>
-                                <lightning-input 
-                                    class="form-input"
-                                    type="time" 
-                                    label="End"
-                                    value={row.endTime}
-                                    data-index={index}
-                                    data-field="endTime"
-                                    onchange={handleRowChange}>
-                                </lightning-input>
+                            <div class="grid-3-col custom-time-grid">
+                                <div class="input-stack">
+                                    <label class="custom-label">Start</label>
+                                    <lightning-input class="form-input" type="time" variant="label-hidden" value={row.startTime}
+                                        data-index={index} data-field="startTime" onchange={handleRowChange}>
+                                    </lightning-input>
+                                </div>
+                                <div class="input-stack">
+                                    <label class="custom-label">End</label>
+                                    <lightning-input class="form-input" type="time" variant="label-hidden" value={row.endTime}
+                                        data-index={index} data-field="endTime" onchange={handleRowChange}>
+                                    </lightning-input>
+                                </div>
+                                <div class="input-stack">
+                                    <label class="custom-label">Hrs Worked</label>
+                                    <lightning-input class="form-input hrs-worked-input" type="number" variant="label-hidden" value={row.hoursWorked}
+                                        data-index={index} data-field="hoursWorked" onchange={handleRowChange} step="0.01" min="0">
+                                    </lightning-input>
+                                </div>
                             </div>
                             <div class="total-hours-display">
                                 <span>Total Hours: <strong>{row.totalHours}</strong></span>
                             </div>
                         </div>
 
-                        <lightning-textarea 
-                            class="form-input task-field"
-                            label="Task *"
-                            placeholder="e.g., Development, Testing, Meeting"
-                            value={row.task}
-                            data-index={index}
-                            data-field="task"
-                            onchange={handleRowChange}>
-                        </lightning-textarea>
-
-                        <lightning-textarea 
-                            class="form-input description-field"
-                            label="Description"
-                            placeholder="Add details about this task..."
-                            value={row.description}
-                            data-index={index}
-                            data-field="description"
-                            onchange={handleRowChange}>
+                        <lightning-textarea class="form-input task-field" label="Task"
+                            placeholder="e.g., Development, Testing, Meeting" value={row.task} data-index={index}
+                            data-field="task" onchange={handleRowChange} required
+                            message-when-value-missing="Please enter a task">
                         </lightning-textarea>
                     </div>
                 </template>
@@ -345,27 +322,55 @@
     <template if:true={isEditMode}>
         <lightning-modal-header label="Edit Timesheet Entry"></lightning-modal-header>
         <lightning-modal-body>
+            <template if:true={errorMessage}>
+                <div class="error-banner">
+                    <lightning-icon icon-name="utility:error" variant="inverse" size="x-small"></lightning-icon>
+                    <span>{errorMessage}</span>
+                </div>
+            </template>
             <div class="row-block single-edit">
-                <lightning-input label="Date" type="date" value={entryDate} onchange={handleInputChange}></lightning-input>
-                <lightning-combobox label="Project *" value={entryProject} options={projectOptions} onchange={handleInputChange} required></lightning-combobox>
-                
+                <lightning-input label="Date" type="date" value={entryDate} max={maxDate}
+                    onchange={handleInputChange}></lightning-input>
+                <lightning-combobox label="Project *" value={entryProject} options={projectOptions}
+                    onchange={handleInputChange} required></lightning-combobox>
+
+                <template lwc:if={singleRelatedOptions.length}>
+                    <lightning-combobox label="Related Project" value={relatedProjectId} options={singleRelatedOptions}
+                        onchange={handleInputChange} name="relatedProject" required
+                        message-when-value-missing="Please select a related project">
+                    </lightning-combobox>
+                </template>
+
                 <div class="grid-2-col">
-                    <lightning-combobox label="Status *" value={status} options={statusOptions} onchange={handleInputChange}></lightning-combobox>
+                    <lightning-combobox label="Status *" value={status} options={statusOptions}
+                        onchange={handleInputChange}></lightning-combobox>
                     <lightning-input label="Billing Status" value={employmentStatus} disabled></lightning-input>
                 </div>
 
                 <div class="time-section">
-                    <div class="grid-2-col">
-                        <lightning-input label="Start Time" type="time" value={startTime} onchange={handleInputChange}></lightning-input>
-                        <lightning-input label="End Time" type="time" value={endTime} onchange={handleInputChange}></lightning-input>
+                    <div class="grid-3-col custom-time-grid">
+                        <div class="input-stack">
+                            <label class="custom-label">Start Time</label>
+                            <lightning-input type="time" value={startTime} variant="label-hidden"
+                                onchange={handleInputChange} name="startTime"></lightning-input>
+                        </div>
+                        <div class="input-stack">
+                            <label class="custom-label">End Time</label>
+                            <lightning-input type="time" value={endTime} variant="label-hidden"
+                                onchange={handleInputChange} name="endTime"></lightning-input>
+                        </div>
+                        <div class="input-stack">
+                            <label class="custom-label">Hrs Worked</label>
+                            <lightning-input type="number" value={hoursWorked} variant="label-hidden"
+                                onchange={handleInputChange} name="hoursWorked" step="0.01" min="0"></lightning-input>
+                        </div>
                     </div>
                     <div class="total-hours-display">
                         <span>Total Hours: <strong>{totalHours}</strong></span>
                     </div>
                 </div>
 
-                <lightning-input label="Task *" value={task} onchange={handleInputChange}></lightning-input>
-                <lightning-textarea label="Description" value={description} onchange={handleInputChange}></lightning-textarea>
+                <lightning-textarea label="Task *" value={task} onchange={handleInputChange}></lightning-textarea>
             </div>
         </lightning-modal-body>
         <lightning-modal-footer>

@@ -10,13 +10,28 @@ public without sharing class TimesheetApprovalController {
     public Boolean isLoading { get; set; }
     public String message { get; set; }
     
+	public static final String STATUS_SUBMITTED = 'Submitted';
+	public static final String STATUS_APPROVED  = 'Approved';
+	public static final String STATUS_REJECTED  = 'Rejected';
     // Timesheet details
     public String employeeName { get; set; }
     public Integer weekNumber { get; set; }
     public Integer weekYear { get; set; }
     public Decimal totalHours { get; set; }
+    public Decimal billableHours { get; set; }
+    public Decimal nonBillableHours { get; set; }
+    public Decimal shadowHours { get; set; }
     public DateTime submittedDate { get; set; }
-    public List<TimesheetEntry__c> entries { get; set; }
+    public List<EntryWrapper> wrapperEntries { get; set; }
+    public List<EntryWrapper> paginatedEntries { get; set; }
+    public Boolean allSelected { get; set; }
+    
+    // Pagination variables
+    public Integer pageSize { get; set; }
+    public Integer pageNumber { get; set; }
+    
+    // Internal lists for display/logic
+    private List<TimesheetEntry__c> entries;
     
     private Timesheet__c timesheet;
     
@@ -75,7 +90,7 @@ public without sharing class TimesheetApprovalController {
             }
             
             // Check if already processed
-            if (timesheet.Approval_Status__c != 'Submitted') {
+            if (timesheet.Approval_Status__c != STATUS_SUBMITTED) {
                 showMessage = true;
                 isSuccess = true;
                 message = 'This timesheet has already been ' + timesheet.Approval_Status__c.toLowerCase() + '.';
@@ -90,19 +105,58 @@ public without sharing class TimesheetApprovalController {
                 return;
             }
             
-            // Load timesheet entries (READ ONLY)
+            // Load ALL entries for hours summary
             entries = [
-                SELECT Id, Date__c, Project__r.Name, Task__c, Description__c,
+                SELECT Id, Date__c, Project__r.Name, Tasks__c, Billing_Status__c,
+                       Approval_Status__c, Approver_Comments__c,
                        Total_Hours__c, Regular_Hours__c, Overtime_Hours__c
                 FROM TimesheetEntry__c
                 WHERE Timesheet__c = :timesheet.Id
                 ORDER BY Date__c
             ];
             
-            // Calculate total hours
-            totalHours = 0;
+            // ⭐ FIX: Only show SUBMITTED entries to manager — already-Approved ones are skipped
+            wrapperEntries = new List<EntryWrapper>();
             for (TimesheetEntry__c entry : entries) {
-                totalHours += (entry.Total_Hours__c != null ? entry.Total_Hours__c : 0);
+                if (entry.Approval_Status__c == STATUS_SUBMITTED) {
+                    wrapperEntries.add(new EntryWrapper(entry, true)); // Default to selected
+                }
+            }
+            allSelected = true;
+            
+            if (wrapperEntries.isEmpty()) {
+                showMessage = true;
+                isSuccess = true;
+                message = 'All entries for this timesheet have already been processed.';
+                return;
+            }
+            
+            // Pagination init
+            pageSize = 5;
+            pageNumber = 1;
+            refreshPaginatedEntries();
+            
+            // Calculate hour breakdowns
+            totalHours = 0;
+            billableHours = 0;
+            nonBillableHours = 0;
+            shadowHours = 0;
+            
+            for (TimesheetEntry__c entry : entries) {
+                Decimal hrs = (entry.Total_Hours__c != null ? entry.Total_Hours__c : 0);
+                totalHours += hrs;
+                
+                String billing = (entry.Billing_Status__c != null ? entry.Billing_Status__c : '').toLowerCase().trim();
+                if (billing == 'billable') {
+                    billableHours += hrs;
+                } else if (billing.contains('non') || billing == 'non-billable') {
+                    nonBillableHours += hrs;
+                } else if (billing == 'shadow') {
+                    shadowHours += hrs;
+                } else {
+                    // Default to billable if not specified
+                    billableHours += hrs;
+                }
             }
             
             // Populate display fields
@@ -131,6 +185,95 @@ public without sharing class TimesheetApprovalController {
     public PageReference rejectTimesheet() {
         processApproval('reject');
         return null; // Stay on same page
+    }
+
+
+    
+    public PageReference partialApprove() {
+        processPartialApproval('approve');
+        return null;
+    }
+
+    public PageReference partialReject() {
+        processPartialApproval('reject');
+        return null;
+    }
+    
+    private void processPartialApproval(String partialAction) {
+        // This will be called when user wants to handle specific rows
+        // If all selected, we can call bulk, but let's make it generic
+        processApproval(partialAction);
+    }
+    
+    public void toggleSelectAll() {
+        if (wrapperEntries != null) {
+            for (EntryWrapper w : wrapperEntries) {
+                w.selected = allSelected;
+            }
+        }
+        refreshPaginatedEntries();
+    }
+    
+    public void syncAllSelected() {
+        if (wrapperEntries != null) {
+            Boolean all = true;
+            for (EntryWrapper w : wrapperEntries) {
+                if (!w.selected) {
+                    all = false;
+                    break;
+                }
+            }
+            allSelected = all;
+        }
+        refreshPaginatedEntries();
+    }
+    
+    public void refreshPaginatedEntries() {
+        paginatedEntries = new List<EntryWrapper>();
+        if (wrapperEntries == null || wrapperEntries.isEmpty()) return;
+        
+        Integer startIdx = (pageNumber - 1) * pageSize;
+        Integer endIdx = Math.min(startIdx + pageSize, wrapperEntries.size());
+        
+        for (Integer i = startIdx; i < endIdx; i++) {
+            paginatedEntries.add(wrapperEntries[i]);
+        }
+    }
+    
+    // Pagination Methods
+    public void nextPage() {
+        if (getHasNext()) {
+            pageNumber++;
+            refreshPaginatedEntries();
+        }
+    }
+    
+    public void previousPage() {
+        if (getHasPrevious()) {
+            pageNumber--;
+            refreshPaginatedEntries();
+        }
+    }
+    
+    public Boolean getHasNext() {
+        return (pageNumber * pageSize) < wrapperEntries.size();
+    }
+    
+    public Boolean getHasPrevious() {
+        return pageNumber > 1;
+    }
+    
+    public Integer getTotalPages() {
+        if (wrapperEntries == null || wrapperEntries.isEmpty()) return 0;
+        return (Integer) Math.ceil((Decimal) wrapperEntries.size() / pageSize);
+    }
+    
+    public Integer getStartRecord() {
+        return (pageNumber - 1) * pageSize + 1;
+    }
+    
+    public Integer getEndRecord() {
+        return Math.min(pageNumber * pageSize, wrapperEntries.size());
     }
     
     private void processApproval(String approvalAction) {
@@ -180,26 +323,74 @@ public without sharing class TimesheetApprovalController {
                 }
             }
             
+            // Remove early update
+            // timesheet.Approval_Comments__c = comments;
+            // timesheet.Approval_Token__c = null;
+            // update timesheet;
+            
+            // NEW: Process based on selection state
+            // If Approve button clicked: Checked = Approved, Unchecked = Rejected
+            // If Reject button clicked: Checked = Rejected, Unchecked = Approved
+            List<TimesheetEntry__c> entriesToUpdate = new List<TimesheetEntry__c>();
+            Integer approvedCount = 0;
+            Integer rejectedCount = 0;
+
+            // Only update entries that were shown to the manager (Submitted ones)
+            for (EntryWrapper w : wrapperEntries) {
+                if (approvalAction == 'approve') {
+                    w.entry.Approval_Status__c = w.selected ? STATUS_APPROVED : STATUS_REJECTED;
+                    if (!w.selected && String.isBlank(w.rejectionComment)) {
+                        w.rejectionComment = 'Rejected by manager during bulk approval';
+                    }
+                } else {
+                    w.entry.Approval_Status__c = w.selected ? STATUS_REJECTED : STATUS_APPROVED;
+                    if (w.selected && String.isBlank(w.rejectionComment)) {
+                        w.rejectionComment = 'Rejected by manager';
+                    }
+                }
+                
+                if (w.entry.Approval_Status__c == STATUS_REJECTED && String.isNotBlank(w.rejectionComment)) {
+                    w.entry.Approver_Comments__c = w.rejectionComment;
+                }
+                
+                entriesToUpdate.add(w.entry);
+                if (w.entry.Approval_Status__c == STATUS_APPROVED) approvedCount++;
+                else rejectedCount++;
+            }
+
+            if (entriesToUpdate.isEmpty()) {
+                throw new CustomException('No entries found to process.');
+            }
+
+            // Update entries first
+            update entriesToUpdate;
+
+            // ⭐ FIX: Recompute parent Timesheet status from ALL entries (including already-Approved ones)
+            List<TimesheetEntry__c> allCurrentEntries = [
+                SELECT Approval_Status__c FROM TimesheetEntry__c WHERE Timesheet__c = :timesheet.Id
+            ];
+            Boolean allApproved = true;
+            Boolean anyRejected = false;
+            for (TimesheetEntry__c e : allCurrentEntries) {
+                if (e.Approval_Status__c != STATUS_APPROVED) allApproved = false;
+                if (e.Approval_Status__c == STATUS_REJECTED)  anyRejected = true;
+            }
+
             timesheet.Approval_Comments__c = comments;
             timesheet.Approval_Token__c = null; // Invalidate token
-            
-            System.debug('Updating timesheet: ' + timesheet.Id);
-            update timesheet;
-            
-            // Update all related entries
-            List<TimesheetEntry__c> entriesToUpdate = [
-                SELECT Id, Approval_Status__c
-                FROM TimesheetEntry__c
-                WHERE Timesheet__c = :timesheet.Id
-            ];
-            
-            for (TimesheetEntry__c entry : entriesToUpdate) {
-                entry.Approval_Status__c = timesheet.Approval_Status__c;
+            if (allApproved) {
+                timesheet.Approval_Status__c = STATUS_APPROVED;
+                timesheet.Approved_Date__c = DateTime.now();
+            } else if (anyRejected) {
+                timesheet.Approval_Status__c = STATUS_REJECTED;
+                timesheet.Rejected_Date__c = DateTime.now();
+            } else {
+                timesheet.Approval_Status__c = STATUS_SUBMITTED; // Still has pending entries
             }
-            
-            System.debug('Updating ' + entriesToUpdate.size() + ' entries');
-            update entriesToUpdate;
-            
+
+            System.debug('Final atomic update - Timesheet status: ' + timesheet.Approval_Status__c + ', Entries: ' + entriesToUpdate.size());
+            update timesheet;
+
             // Send notification email to employee
             sendEmployeeNotification(approvalAction);
             
@@ -243,10 +434,31 @@ public without sharing class TimesheetApprovalController {
             }
             
             if (approvalAction == 'reject') {
-                html += '<p>Please review the comments above, make necessary corrections, and resubmit your timesheet.</p>';
+                html += '<p>Please review the comments below, make necessary corrections, and resubmit your timesheet.</p>';
             } else {
-                html += '<p>No further action is required from you.</p>';
+                html += '<p>Please see the status of your individual entries below.</p>';
             }
+            
+            // Add entry status table
+            html += '<h3 style="margin-top: 20px;">Entry Details:</h3>';
+            html += '<table style="width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px;">';
+            html += '<thead><tr style="background-color: #f2f2f2;">';
+            html += '<th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Date</th>';
+            html += '<th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Project</th>';
+            html += '<th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Status</th>';
+            html += '<th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Comments</th>';
+            html += '</tr></thead><tbody>';
+
+            for (EntryWrapper w : wrapperEntries) {
+                String rowColor = (w.entry.Approval_Status__c == STATUS_APPROVED) ? '#d4edda' : (w.entry.Approval_Status__c == STATUS_REJECTED ? '#f8d7da' : '#ffffff');
+                html += '<tr style="background-color: ' + rowColor + ';">';
+                html += '<td style="padding: 6px; border: 1px solid #ddd;">' + w.entry.Date__c.format() + '</td>';
+                html += '<td style="padding: 6px; border: 1px solid #ddd;">' + (w.entry.Project__r.Name != null ? w.entry.Project__r.Name : '-') + '</td>';
+                html += '<td style="padding: 6px; border: 1px solid #ddd;"><strong>' + w.entry.Approval_Status__c + '</strong></td>';
+                html += '<td style="padding: 6px; border: 1px solid #ddd;">' + (String.isNotBlank(w.rejectionComment) ? w.rejectionComment.escapeHtml4() : '-') + '</td>';
+                html += '</tr>';
+            }
+            html += '</tbody></table>';
             
             html += '<div style="margin-top: 20px; padding-top: 20px; border-top: 1px solid #ddd; color: #666; font-size: 12px;">';
             html += '<p>Total Hours: ' + totalHours + '</p>';
@@ -263,21 +475,25 @@ public without sharing class TimesheetApprovalController {
             mail.setSubject('Timesheet ' + status + ': Week ' + weekNumber + ', ' + weekYear);
             mail.setHtmlBody(html);
             mail.setSaveAsActivity(false);
-            
-            // Use Org-Wide Email if available
-            List<OrgWideEmailAddress> owea = [
-                SELECT Id 
-                FROM OrgWideEmailAddress 
-                WHERE DisplayName = 'Timesheet Notifications' 
-                OR DisplayName = 'No Reply'
-                LIMIT 1
-            ];
-            
-            if (!owea.isEmpty()) {
-                mail.setOrgWideEmailAddressId(owea[0].Id);
-            }
-            
-            Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail });
+            // ✅ SAFE ORG-WIDE EMAIL RESOLUTION
+		List<OrgWideEmailAddress> oweaList = [
+    SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1
+];
+
+if (!oweaList.isEmpty()) {
+    mail.setOrgWideEmailAddressId(oweaList[0].Id);
+}
+      
+    Messaging.SendEmailResult[] res =
+    Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail });
+
+if (!res[0].isSuccess()) {
+    for (Messaging.SendEmailError err : res[0].getErrors()) {
+        System.debug('### EMPLOYEE EMAIL FAILED: ' + err.getMessage());
+    }
+} else {
+    System.debug('### EMPLOYEE EMAIL SENT to ' + employee.Email);
+}
             
         } catch (Exception e) {
             System.debug('Error sending employee notification: ' + e.getMessage());
@@ -285,5 +501,17 @@ public without sharing class TimesheetApprovalController {
         }
     }
     
+    public class EntryWrapper {
+        public TimesheetEntry__c entry { get; set; }
+        public Boolean selected { get; set; }
+        public String rejectionComment { get; set; }
+        
+        public EntryWrapper(TimesheetEntry__c e, Boolean sel) {
+            this.entry = e;
+            this.selected = sel;
+            this.rejectionComment = '';
+        }
+    }
+
     public class CustomException extends Exception {}
 }

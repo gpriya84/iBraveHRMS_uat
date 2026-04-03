@@ -23,10 +23,19 @@
         <!-- Stats Section -->
         <div class="stats-section">
             <div class="stats-grid">
+                <!-- 1st Card: Total Target Hours -->
+                <div class="stat-card stat-card-blue-light">
+                    <lightning-icon icon-name="utility:target" size="small" class="stat-icon"></lightning-icon>
+                    <div class="stat-content">
+                        <div class="stat-label">Total Target Hours</div>
+                        <div class="stat-value">{stats.targetHours}</div>
+                    </div>
+                </div>
+                <!-- 2nd Card: Total Entry Hours -->
                 <div class="stat-card stat-card-blue">
                     <lightning-icon icon-name="utility:clock" size="small" class="stat-icon"></lightning-icon>
                     <div class="stat-content">
-                        <div class="stat-label">Total Hours</div>
+                        <div class="stat-label">Total Entry Hours</div>
                         <div class="stat-value">{stats.totalHours}</div>
                     </div>
                 </div>
@@ -34,7 +43,7 @@
                     <lightning-icon icon-name="utility:warning" size="small" class="stat-icon"></lightning-icon>
                     <div class="stat-content">
                         <div class="stat-label">Pending Approvals</div>
-                        <div class="stat-value">{stats.pendingApprovals}</div>
+                        <div class="stat-value">{stats.pendingApprovals} / {stats.pendingHours} hrs</div>
                     </div>
                 </div>
                 <div class="stat-card stat-card-green">
@@ -48,7 +57,7 @@
                     <lightning-icon icon-name="utility:close" size="small" class="stat-icon"></lightning-icon>
                     <div class="stat-content">
                         <div class="stat-label">Rejected Entries</div>
-                        <div class="stat-value">{stats.rejectedEntries}</div>
+                        <div class="stat-value">{stats.rejectedEntries} / {stats.rejectedHours} hrs</div>
                     </div>
                 </div>
                 <div class="stat-card stat-card-purple">
@@ -58,11 +67,20 @@
                         <div class="stat-value">{stats.totalEmployees}</div>
                     </div>
                 </div>
+                <!-- Leave Card -->
                 <div class="stat-card stat-card-indigo">
-                    <lightning-icon icon-name="utility:chart" size="small" class="stat-icon"></lightning-icon>
+                    <lightning-icon icon-name="utility:leave" size="small" class="stat-icon"></lightning-icon>
                     <div class="stat-content">
-                        <div class="stat-label">Active Projects</div>
-                        <div class="stat-value">{stats.activeProjects}</div>
+                        <div class="stat-label">Total Leave Time</div>
+                        <div class="stat-value">{stats.totalLeaveHours}h / {stats.totalLeaveDays} Days</div>
+                    </div>
+                </div>
+                <!-- Productivity Card -->
+                <div class="stat-card stat-card-teal">
+                    <lightning-icon icon-name="utility:metrics" size="small" class="stat-icon"></lightning-icon>
+                    <div class="stat-content">
+                        <div class="stat-label">Avg Productivity</div>
+                        <div class="stat-value">{stats.avgProductivity}%</div>
                     </div>
                 </div>
             </div>
@@ -309,138 +327,270 @@
             <span>{filteredEntries.length} timesheet entries found</span>
             <span>{paginationLabel}</span>
         </div>
-       
 
-        <!-- Table Section - Separate Box -->
-        <div class="table-box">
-            <div class="table-header">
-                <h2 class="table-title">Timesheet Entries</h2>
+
+        <!-- All Employee Timesheet Productivity (Lead Dashboard style) -->
+        <div class="table-box ts-sum-card">
+            <div class="sum-card-hdr ts-hdr">
+                <div class="sum-card-hdr-l">
+                    <span class="sum-card-ico">⏱</span>
+                    <div>
+                        <div class="sum-card-title">All Employee Timesheet Productivity</div>
+                        <div class="sum-card-sub">Logged = Billable + Non-Billable + Shadow · Productivity = Approved / Target × 100</div>
+                    </div>
+                </div>
+                <div class="sv-toggle ts-toggle">
+                    <button class={tsBtnToday}   data-view="today"   onclick={handleSummaryViewChange}>Today</button>
+                    <button class={tsBtnWeekly}  data-view="weekly"  onclick={handleSummaryViewChange}>Week</button>
+                    <button class={tsBtnMonthly} data-view="monthly" onclick={handleSummaryViewChange}>Month</button>
+                </div>
             </div>
 
-            <div class="table-wrapper">
-                <template if:true={isLoading}>
-                    <div class="loading-container">
-                        <lightning-spinner alternative-text="Loading" size="large"></lightning-spinner>
-                    </div>
-                </template>
+            <div class="card-tbl-scroll ts-tbl-scroll">
+                <table class="sum-tbl ts-tbl ts-wide-tbl">
+                    <thead>
+                        <tr class="ts-group-hdr-row">
+                            <th class="col-emp" rowspan="2">Employee</th>
+                            <th class="col-grp-hdr th-blue"   colspan="4">Logged Hours</th>
+                            <th class="col-grp-hdr th-green"  colspan="4">Approved Hours</th>
+                            <th class="col-grp-hdr th-red"    colspan="4">Rejected Hours</th>
+                            <th class="col-grp-hdr th-indigo" colspan="2">Target & Leaves</th>
+                            <th class="col-grp-hdr th-purple" colspan="4">Productivity Rate (Approved/Target×100)</th>
+                        </tr>
+                        <tr class="ts-sub-hdr-row">
+                            <th class="col-sub th-blue">Bill</th><th class="col-sub th-blue">Non-Bill</th><th class="col-sub th-blue">Shadow</th><th class="col-sub th-blue-dark">Total</th>
+                            <th class="col-sub th-green">Bill</th><th class="col-sub th-green">Non-Bill</th><th class="col-sub th-green">Shadow</th><th class="col-sub th-green-dark">Total</th>
+                            <th class="col-sub th-red">Bill</th><th class="col-sub th-red">Non-Bill</th><th class="col-sub th-red">Shadow</th><th class="col-sub th-red-dark">Total</th>
+                            <th class="col-sub th-indigo">Target</th><th class="col-sub th-indigo">Leaves</th>
+                            <th class="col-sub th-purple">Bill</th><th class="col-sub th-purple">Non-Bill</th><th class="col-sub th-purple">Shadow</th><th class="col-sub th-purple-dark">Total</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template for:each={paginatedSummaryRows} for:item="ts">
+                            <tr key={ts.userId} class="ts-row clickable-row" data-name={ts.name} onclick={handleEmployeeClick}>
+                                <td class="col-emp">
+                                    <div class="emp-cell">
+                                        <div class="emp-ava-xs ts-ava">{ts.initials}</div>
+                                        <div class="emp-cell-info">
+                                            <div class="sum-emp-name">{ts.name}</div>
+                                            <div class="sum-emp-id">{ts.employeeId}</div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td class="col-sub num-blue">{ts.loggedBillableDisplay}</td>
+                                <td class="col-sub num-blue">{ts.loggedNonBillableDisplay}</td>
+                                <td class="col-sub num-blue">{ts.loggedShadowDisplay}</td>
+                                <td class="col-sub fw6 num-blue-dark">{ts.loggedTotalDisplay}</td>
+                                <td class="col-sub num-green">{ts.approvedBillableDisplay}</td>
+                                <td class="col-sub num-green">{ts.approvedNonBillableDisplay}</td>
+                                <td class="col-sub num-green">{ts.approvedShadowDisplay}</td>
+                                <td class="col-sub fw6 num-green-dark">{ts.approvedTotalDisplay}</td>
+                                <td class="col-sub num-red">{ts.rejectedBillableDisplay}</td>
+                                <td class="col-sub num-red">{ts.rejectedNonBillableDisplay}</td>
+                                <td class="col-sub num-red">{ts.rejectedShadowDisplay}</td>
+                                <td class="col-sub fw6 num-red-dark">{ts.rejectedTotalDisplay}</td>
+                                <td class="col-sub num-blue" style="background: #f0f7ff;"><strong>{ts.targetDisplay}</strong></td>
+                                <td class="col-sub num-red" style="background: #fffafa;">{ts.leaveDisplay} <br/><small>{ts.leaveDaysDisplay}</small></td>
+                                <td class="col-sub"><span class="prod-chip">{ts.prodBillableDisplay}</span></td>
+                                <td class="col-sub"><span class="prod-chip">{ts.prodNonBillableDisplay}</span></td>
+                                <td class="col-sub"><span class="prod-chip">{ts.prodShadowDisplay}</span></td>
+                                <td class="col-sub"><span class={ts.prodTotalClass}>{ts.prodTotalDisplay}</span></td>
+                            </tr>
+                        </template>
+                    </tbody>
+                    <tfoot>
+                        <tr class="tfoot-total ts-total">
+                            <td class="col-emp"><strong>Total / Avg</strong></td>
+                            <td class="col-sub num-blue"><strong>{tsTotalLogBill}</strong></td>
+                            <td class="col-sub num-blue"><strong>{tsTotalLogNonBill}</strong></td>
+                            <td class="col-sub num-blue"><strong>{tsTotalLogShadow}</strong></td>
+                            <td class="col-sub fw6 num-blue-dark"><strong>{tsTotalLogged}</strong></td>
+                            <td class="col-sub num-green"><strong>{tsTotalAppBill}</strong></td>
+                            <td class="col-sub num-green"><strong>{tsTotalAppNonBill}</strong></td>
+                            <td class="col-sub num-green"><strong>{tsTotalAppShadow}</strong></td>
+                            <td class="col-sub fw6 num-green-dark"><strong>{tsTotalApproved}</strong></td>
+                            <td class="col-sub num-red"><strong>{tsTotalRejBill}</strong></td>
+                            <td class="col-sub num-red"><strong>{tsTotalRejNonBill}</strong></td>
+                            <td class="col-sub num-red"><strong>{tsTotalRejShadow}</strong></td>
+                            <td class="col-sub fw6 num-red-dark"><strong>{tsTotalRejected}</strong></td>
+                            <td class="col-sub num-blue"><strong>{tsTotalTarget}</strong></td>
+                            <td class="col-sub num-red"><strong>{tsTotalLeave}</strong></td>
+                            <td colspan="3" class="col-sub"></td>
+                            <td class="col-sub"><span class="sum-rate avg-pill ts-avg-pill">{tsAvgProd}</span></td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
 
-                <template if:false={isLoading}>
-                    <template if:true={hasEntries}>
-                        <table class="timesheet-table">
+            <!-- Summary Pagination Controls -->
+            <template if:true={hasTsSummaryRows}>
+                <div class="pagination-container">
+                    <div class="pagination-info">
+                        <span class="page-size-label">Entries per page:</span>
+                        <lightning-combobox
+                            name="pageSize"
+                            value={pageSize}
+                            options={pageSizeOptions}
+                            onchange={handlePageSizeChange}
+                            variant="label-hidden"
+                            class="page-size-select"
+                            dropdown-alignment="auto"
+                        ></lightning-combobox>
+                    </div>
+                    
+                    <div class="pagination-controls">
+                        <lightning-button-icon icon-name="utility:jump_to_left" variant="border-filled" disabled={sumDisablePrev} onclick={handleSumFirst} class="pagination-btn"></lightning-button-icon>
+                        <lightning-button-icon icon-name="utility:chevronleft" variant="border-filled" disabled={sumDisablePrev} onclick={handleSumPrev} class="pagination-btn"></lightning-button-icon>
+                        <div class="page-numbers">
+                            <template for:each={sumPageNumbers} for:item="page">
+                                <lightning-button
+                                    key={page.number}
+                                    label={page.number}
+                                    variant={page.variant}
+                                    data-page={page.number}
+                                    onclick={handleSumPage}
+                                    class="page-btn"
+                                ></lightning-button>
+                            </template>
+                        </div>
+                        <lightning-button-icon icon-name="utility:chevronright" variant="border-filled" disabled={sumDisableNext} onclick={handleSumNext} class="pagination-btn"></lightning-button-icon>
+                        <lightning-button-icon icon-name="utility:jump_to_right" variant="border-filled" disabled={sumDisableNext} onclick={handleSumLast} class="pagination-btn"></lightning-button-icon>
+                    </div>
+
+                    <div class="pagination-status">
+                        <span class="page-counter">Page {sumCurrentPage} of {sumTotalPages}</span>
+                    </div>
+                </div>
+            </template>
+        </div>
+
+
+        <!-- Drill Down Panel -->
+        <template if:true={showDrillDown}>
+            <div class="drill-panel">
+                <div class="drill-header">
+                    <div class="drill-title">
+                        <h2>{selectedDrillEmployee} - Timesheet Details</h2>
+                    </div>
+                    <lightning-button-icon icon-name="utility:close" variant="bare" onclick={closeDrillDown} alternative-text="Close" class="drill-close" size="large"></lightning-button-icon>
+                </div>
+
+                <!-- Project Breakdown Summary -->
+                <div class="drill-section">
+                    <div class="drill-section-header">
+                        <lightning-icon icon-name="standard:project" size="small"></lightning-icon>
+                        <h3 class="drill-subtitle">Project Productivity Breakdown</h3>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="drill-tbl">
                             <thead>
                                 <tr>
-                                    <th>Employee</th>
-                                    <th>Department</th>
-                                    <th>Project</th>
-                                    <th>Date</th>                                   
-                                    <th>Description</th>
-                                    <th>Hours</th>
-                                    <th>Status</th>
-                                    
+                                    <th>Project Name</th>
+                                    <th>Billing Status</th>
+                                    <th>Logged Hours</th>
+                                    <th>Approved Hours</th>
+                                    <th>Rejected Hours</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <!--<template for:each={filteredEntries} for:item="entry">-->
-                                     <template for:each={paginatedEntries} for:item="entry">
-                                <tr key={entry.id} class="table-row">
-                                        <td data-label="Employee">{entry.employeeName}</td>
-                                        <td data-label="Department">{entry.department}</td>
-                                        <td data-label="Project">{entry.projectName}</td>
-                                        <td data-label="Date">
-                                            <lightning-formatted-date-time value={entry.entryDate}></lightning-formatted-date-time>
-                                        </td>
-                                        <td data-label="Description" class="description-cell">{entry.description}</td>
-                                        <td data-label="Hours" class="hours-cell">{entry.hours}h</td>                                       
-                                        <td data-label="Status">
-                                            <lightning-badge 
-                                                label={entry.status} 
-                                                class={entry.statusClass}>
-                                            </lightning-badge>
-                                        </td>
-                                       
+                                <template for:each={drillProjectSummary} for:item="proj">
+                                    <tr key={proj.id} class="drill-tr">
+                                        <td class="fw6">{proj.projectName}</td>
+                                        <td><span class={proj.billClass}>{proj.billingStatus}</span></td>
+                                        <td class="num-blue fw6">{proj.loggedDisplay}</td>
+                                        <td class="num-green fw6">{proj.approvedDisplay}</td>
+                                        <td class="num-red fw6">{proj.rejectedDisplay}</td>
                                     </tr>
                                 </template>
                             </tbody>
                         </table>
-                        <!-- Pagination Controls -->
-                        <div class="pagination-container">
-                          
+                    </div>
+                </div>
 
+                <!-- Detailed Entries -->
+                <div class="drill-section">
+                    <div class="drill-section-header">
+                        <lightning-icon icon-name="standard:timesheet" size="small"></lightning-icon>
+                        <h3 class="drill-subtitle">Detailed Timesheet Entries</h3>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="drill-tbl">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Project</th>
+                                    <th>Task</th>
+                                    <th>Hours</th>
+                                    <th>Billing</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={paginatedDrillEntries} for:item="entry">
+                                    <tr key={entry.id} class="drill-tr">
+                                        <td><lightning-formatted-date-time value={entry.entryDate} time-zone="UTC"></lightning-formatted-date-time></td>
+                                        <td class="fw6">{entry.projectName}</td>
+                                        <td class="task-cell">{entry.task}</td>
+                                        <td class="num-blue fw6">{entry.hours}h</td>
+                                        <td>{entry.billingStatus}</td>
+                                        <td>
+                                            <lightning-badge label={entry.status} class={entry.statusClass}></lightning-badge>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                        <template if:false={drillEntries.length}>
+                            <div class="empty-state">
+                                <lightning-icon icon-name="utility:info" size="medium"></lightning-icon>
+                                <p>No entries found for this employee.</p>
+                            </div>
+                        </template>
+                    </div>
+
+                    <template if:true={drillEntries.length}>
+                        <!-- Drill-Down Pagination Controls -->
+                        <div class="pagination-container" style="border-top: none;">
+                            <div class="pagination-info">
+                                <span class="page-size-label">Entries per page:</span>
+                                <lightning-combobox
+                                    name="pageSize"
+                                    value={pageSize}
+                                    options={pageSizeOptions}
+                                    onchange={handlePageSizeChange}
+                                    variant="label-hidden"
+                                    class="page-size-select"
+                                    dropdown-alignment="auto"
+                                ></lightning-combobox>
+                            </div>
+                            
                             <div class="pagination-controls">
-                                <lightning-button-icon 
-                                    icon-name="utility:chevronleft" 
-                                    alternative-text="First Page"
-                                    onclick={handleFirstPage}
-                                    disabled={disablePreviousPage}
-                                    class="pagination-btn">
-                                </lightning-button-icon>
-                                <lightning-button-icon 
-                                    icon-name="utility:left" 
-                                    alternative-text="Previous Page"
-                                    onclick={handlePreviousPage}
-                                    disabled={disablePreviousPage}
-                                    class="pagination-btn">
-                                </lightning-button-icon>
-
+                                <lightning-button-icon icon-name="utility:jump_to_left" variant="border-filled" disabled={drillDisablePrev} onclick={handleDrillFirst} class="pagination-btn"></lightning-button-icon>
+                                <lightning-button-icon icon-name="utility:chevronleft" variant="border-filled" disabled={drillDisablePrev} onclick={handleDrillPrev} class="pagination-btn"></lightning-button-icon>
                                 <div class="page-numbers">
-                                    <template for:each={pageNumbers} for:item="pageObj">
-                                        <template if:true={pageObj.isActive}>
-                                            <lightning-button
-                                                key={pageObj.number}
-                                                label={pageObj.number}
-                                                onclick={handlePageSelect}
-                                                data-page={pageObj.number}
-                                                variant="brand"
-                                                size="small"
-                                                class="page-btn">
-                                            </lightning-button>
-                                        </template>
-                                        <template if:false={pageObj.isActive}>
-                                            <lightning-button
-                                                key={pageObj.number}
-                                                label={pageObj.number}
-                                                onclick={handlePageSelect}
-                                                data-page={pageObj.number}
-                                                variant="base"
-                                                size="small"
-                                                class="page-btn">
-                                            </lightning-button>
-                                        </template>
+                                    <template for:each={drillPageNumbers} for:item="page">
+                                        <lightning-button
+                                            key={page.number}
+                                            label={page.number}
+                                            variant={page.variant}
+                                            data-page={page.number}
+                                            onclick={handleDrillPage}
+                                            class="page-btn"
+                                        ></lightning-button>
                                     </template>
                                 </div>
-
-                                <lightning-button-icon 
-                                    icon-name="utility:right" 
-                                    alternative-text="Next Page"
-                                    onclick={handleNextPage}
-                                    disabled={disableNextPage}
-                                    class="pagination-btn">
-                                </lightning-button-icon>
-                                <lightning-button-icon 
-                                    icon-name="utility:chevronright" 
-                                    alternative-text="Last Page"
-                                    onclick={handleLastPage}
-                                    disabled={disableNextPage}
-                                    class="pagination-btn">
-                                </lightning-button-icon>
+                                <lightning-button-icon icon-name="utility:chevronright" variant="border-filled" disabled={drillDisableNext} onclick={handleDrillNext} class="pagination-btn"></lightning-button-icon>
+                                <lightning-button-icon icon-name="utility:jump_to_right" variant="border-filled" disabled={drillDisableNext} onclick={handleDrillLast} class="pagination-btn"></lightning-button-icon>
                             </div>
-
+        
                             <div class="pagination-status">
-                                <span class="page-counter">Page {currentPage} of {totalPages}</span>
+                                <span class="page-counter">Page {drillCurrentPage} of {drillTotalPages}</span>
                             </div>
                         </div>
                     </template>
-
-                    <template if:false={hasEntries}>
-                        <div class="empty-state">
-                            <lightning-icon icon-name="utility:search" size="large"></lightning-icon>
-                            <h3>No Timesheet Entries Found</h3>
-                            <p>Try adjusting your filters or date range</p>
-                        </div>
-                    </template>
-                </template>
+                </div>
             </div>
-        </div>
+        </template>
     </div>
    
 </template>

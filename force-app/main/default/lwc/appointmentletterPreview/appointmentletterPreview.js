@@ -36,4 +36,4 @@ connectedCallback() {
 // eslint-disable-next-line no-console
 console.log('docType from Flow:', this.docType);
 }
-} 
+}

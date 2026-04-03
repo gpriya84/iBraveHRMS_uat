@@ -1,94 +1,3 @@
-/*public class TimesheetApprovalService {
-
-    // Entry point for submission — call from controller after all entries marked "Submitted"
-    public static void submitWeeklyForApproval(Integer weekNumber, Integer year) {
-        Id employeeId = UserInfo.getUserId();
-
-        // 1. Get logged-in user and their manager
-        User employee = [SELECT Id, Name, Email, ManagerId FROM User WHERE Id = :employeeId LIMIT 1];
-        if (employee.ManagerId == null) {
-            throw new AuraHandledException('No manager assigned. Cannot submit for approval.');
-        }
-        User manager = [SELECT Id, Name, Email FROM User WHERE Id = :employee.ManagerId LIMIT 1];
-if (manager.Email == null) {
-            throw new AuraHandledException('Manager does not have an email address.');
-        }
-        // 2. Fetch Timesheet and weekly Timesheet entries
-        Timesheet__c weeklySheet;
-        try {
-            weeklySheet = [SELECT Id, Week_Number__c, Week_Year__c, Approval_Status__c
-                           FROM Timesheet__c
-                           WHERE Employee__c = :employeeId
-                             AND Week_Number__c = :weekNumber
-                             AND Week_Year__c = :year
-                           LIMIT 1];
-        } catch (Exception e) {
-            throw new AuraHandledException('Timesheet not found for user/week.');
-        }
-        // 3. Entries
-        List<TimesheetEntry__c> weeklyEntries = [
-            SELECT Date__c, Task__c, Project__r.Name, Total_Hours__c, Status__c
-            FROM TimesheetEntry__c
-            WHERE Timesheet__c = :weeklySheet.Id
-        ];
-        if (weeklyEntries.isEmpty()) {
-            throw new AuraHandledException('No entries to submit for approval.');
-        }
-
-                if (weeklySheet.Approval_Status__c == 'Submitted' || weeklySheet.Approval_Status__c == 'Approved') {
-            throw new AuraHandledException('Timesheet already submitted or approved for this week.');
-        }
-
-        // 3. Update Timesheet status to Submitted (entries should already have this set)
-        weeklySheet.Approval_Status__c = 'Submitted';
-        update weeklySheet;
-
-        // 4. Compose email body with all entry details
-        String entryDetails = '';
-        for (TimesheetEntry__c e : weeklyEntries) {
-            entryDetails += '- Date: ' + String.valueOf(e.Date__c)
-                        + ', Project: ' + (e.Project__r != null ? e.Project__r.Name : 'N/A')
-                        + ', Task: ' + (e.Task__c != null ? e.Task__c : '')
-                        + ', Hours: ' + String.valueOf(e.Total_Hours__c)
-                        + ', Status: ' + (e.Status__c != null ? e.Status__c : '') + '\n';
-        }
-        String subject = 'Weekly Timesheet Approval: ' + employee.Name + ' (Week ' + String.valueOf(weekNumber) + ', ' + String.valueOf(year) + ')';
-        String body =
-            'Hello ' + manager.Name + ',\n\n' +
-            employee.Name + ' has submitted a weekly timesheet for your approval.\n\n' +
-            entryDetails +
-            '\nPlease log in to the portal to Approve or Reject and add comments as needed.';
-
-        // 5. Send the email to the manager
- try {
-        Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
-        mail.setToAddresses(new String[] { manager.Email });
-        mail.setSubject(subject);
-        mail.setPlainTextBody(body);
-        Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail });
-} catch (Exception e) {
-            System.debug('Failed sending manager email: ' + e.getMessage());
-            throw new AuraHandledException('Submission failed: Could not email manager (' + e.getMessage() + ')');
-        }
-    }
-
-       
-    // Example method for manager approval/rejection (to be called via portal/LWC/controller)
-    public static void processManagerApproval(Id timesheetId, Boolean isApproved, String comment) {
-        Timesheet__c sheet = [SELECT Id, Approval_Status__c FROM Timesheet__c WHERE Id = :timesheetId LIMIT 1];
-        sheet.Approval_Status__c = isApproved ? 'Approved' : 'Rejected';
-        update sheet;
-
-        // Optionally, update all related timesheet entries
-        List<TimesheetEntry__c> entries = [SELECT Id FROM TimesheetEntry__c WHERE Timesheet__c = :timesheetId];
-        for (TimesheetEntry__c entry : entries) {
-            entry.Approval_Status__c = sheet.Approval_Status__c;
-        }
-        update entries;
-
-        // Optionally, log comment, notify employee, etc.
-    }
-}*/
 public without sharing class TimesheetApprovalService {
     
     /* =====================================================================================
@@ -125,19 +34,37 @@ public without sharing class TimesheetApprovalService {
                 throw new AuraHandledException('No manager assigned for this timesheet.');
             }
             
-            // Get all entries for this week
-            List<TimesheetEntry__c> entries = [
-                SELECT Id, Date__c, Project__r.Name, Task__c, Description__c,
-                       Total_Hours__c, Regular_Hours__c, Overtime_Hours__c
+            // Get ALL entries for this week
+            List<TimesheetEntry__c> allEntries = [
+                SELECT Id, Date__c, Project__r.Name, Tasks__c, 
+                       Total_Hours__c, Regular_Hours__c, Overtime_Hours__c,
+                       Approval_Status__c
                 FROM TimesheetEntry__c
                 WHERE Timesheet__c = :sheet.Id
                 ORDER BY Date__c
             ];
             
-            System.debug('Entries found: ' + entries.size());
+            System.debug('Total entries found: ' + allEntries.size());
             
-            if (entries.isEmpty()) {
+            if (allEntries.isEmpty()) {
                 throw new AuraHandledException('No timesheet entries found for this week.');
+            }
+            
+            // ⭐ SMART FILTER: separate pending entries from already-Approved ones
+            List<TimesheetEntry__c> pendingEntries = new List<TimesheetEntry__c>();
+            Integer alreadyApprovedCount = 0;
+            for (TimesheetEntry__c entry : allEntries) {
+                if (entry.Approval_Status__c == 'Approved') {
+                    alreadyApprovedCount++;
+                } else {
+                    pendingEntries.add(entry);
+                }
+            }
+            
+            System.debug('Already approved: ' + alreadyApprovedCount + ', Pending: ' + pendingEntries.size());
+            
+            if (pendingEntries.isEmpty()) {
+                throw new AuraHandledException('All entries for this week are already approved. Nothing to submit.');
             }
             
             // Update timesheet status BEFORE sending email
@@ -147,26 +74,33 @@ public without sharing class TimesheetApprovalService {
             
             System.debug('Timesheet status updated to Submitted');
             
-            // Update entry statuses
-            for (TimesheetEntry__c entry : entries) {
-                entry.Approval_Status__c = 'Submitted';
-                entry.Submitted_Date__c = DateTime.now();
+            // Update ONLY Draft/Rejected/null entries → Submitted (never touch Approved)
+            List<TimesheetEntry__c> entriesToUpdate = new List<TimesheetEntry__c>();
+            for (TimesheetEntry__c entry : pendingEntries) {
+                if (entry.Approval_Status__c == 'Draft' || entry.Approval_Status__c == 'Rejected' || entry.Approval_Status__c == null) {
+                    entry.Approval_Status__c = 'Submitted';
+                    entry.Submitted_Date__c = DateTime.now();
+                    entriesToUpdate.add(entry);
+                }
             }
-            update entries;
+            if (!entriesToUpdate.isEmpty()) {
+                update entriesToUpdate;
+            }
             
-            System.debug('Entry statuses updated to Submitted');
+            System.debug('Entry statuses updated to Submitted: ' + entriesToUpdate.size());
             
             // ⭐ FIX: Use @future method to send email from community users
+            // Email will ONLY contain pendingEntries — manager is not shown already-Approved rows
             if (UserInfo.getUserType() == 'CspLitePortal' || 
                 UserInfo.getUserType() == 'PowerCustomerSuccess' ||
                 UserInfo.getUserType() == 'CustomerSuccess') {
-                // Community user - send email asynchronously
+                // Community user - send email asynchronously (async path also filters internally)
                 System.debug('Community user detected - sending email via @future');
                 sendEmailAsync(sheet.Id);
             } else {
-                // Internal user - send email directly
+                // Internal user - send email directly with only pending entries
                 System.debug('Internal user - sending email directly');
-                sendManagerApprovalEmail(sheet, entries);
+                sendManagerApprovalEmail(sheet, pendingEntries);
             }
             
             Map<String, Object> response = new Map<String, Object>();
@@ -174,7 +108,9 @@ public without sharing class TimesheetApprovalService {
             response.put('message', 'Approval request sent to ' + sheet.Manager__r.Name);
             response.put('managerEmail', sheet.Manager__r.Email);
             response.put('managerName', sheet.Manager__r.Name);
-            response.put('entriesSubmitted', entries.size());
+            response.put('entriesSubmitted', pendingEntries.size());
+            response.put('pendingCount', pendingEntries.size());
+            response.put('alreadyApprovedCount', alreadyApprovedCount);
             
             System.debug('=== APPROVAL REQUEST COMPLETE ===');
             System.debug('Response: ' + JSON.serialize(response));
@@ -207,12 +143,14 @@ public without sharing class TimesheetApprovalService {
                 LIMIT 1
             ];
             
-            // Get entries
+            // Get only pending (non-Approved) entries for the email body
             List<TimesheetEntry__c> entries = [
-                SELECT Id, Date__c, Project__r.Name, Task__c, Description__c,
-                       Total_Hours__c, Regular_Hours__c, Overtime_Hours__c
+                SELECT Id, Date__c, Project__r.Name, Tasks__c, 
+                       Total_Hours__c, Regular_Hours__c, Overtime_Hours__c,
+                       Approval_Status__c
                 FROM TimesheetEntry__c
                 WHERE Timesheet__c = :timesheetId
+                  AND Approval_Status__c != 'Approved'
                 ORDER BY Date__c
             ];
             
@@ -264,7 +202,16 @@ public without sharing class TimesheetApprovalService {
             mail.setSubject('Timesheet Approval Required: ' + sheet.Employee__r.Name + ' - Week ' + sheet.Week_Number__c + ', ' + sheet.Week_Year__c);
             mail.setHtmlBody(emailBody);
             mail.setSaveAsActivity(false);
-            mail.setOrgWideEmailAddressId('0D2e1000000046rCAA');
+            //  GENERIC ORG-WIDE EMAIL 
+if (!Test.isRunningTest()) {
+    OrgWideEmailAddress owea = [
+        SELECT Id
+        FROM OrgWideEmailAddress
+        WHERE IsAllowAllProfiles = true
+        LIMIT 1
+    ];
+    mail.setOrgWideEmailAddressId(owea.Id);
+}
             Messaging.SendEmailResult[] results = Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail });
             
             // Check if email was sent successfully
@@ -288,13 +235,18 @@ public without sharing class TimesheetApprovalService {
        3. BUILD EMAIL BODY WITH APPROVAL LINKS
     ===================================================================================== */
     private static String buildApprovalEmailBody(Timesheet__c sheet, List<TimesheetEntry__c> entries, String token) {
+        // ⭐ FIX: Use the correct public Experience Site URL
+        // In UAT Sandbox, the domain includes the sandbox name and the path prefix is 'tsApproval'
+        String currentHost = URL.getOrgDomainUrl().getHost();
+        String siteBaseUrl = 'https://innovation-dream-9744.my.site.com/tsApproval';
         
-        // Get base URL for your org (compatible with all API versions)
-        String baseUrl = URL.getOrgDomainUrl().toExternalForm();
+        if (currentHost.contains('--uatsandbox')) {
+            siteBaseUrl = 'https://innovation-dream-9744--uatsandbox.sandbox.my.site.com/tsApproval';
+        }
         
-        // Build approval/rejection links
-        String approveUrl = baseUrl + '/apex/TimesheetApprovalPage?action=approve&token=' + token;
-        String rejectUrl = baseUrl + '/apex/TimesheetApprovalPage?action=reject&token=' + token;
+        // Build approval/rejection links pointing to the VF page on the Experience Site
+        String approveUrl = siteBaseUrl + '/apex/TimesheetApprovalPage?action=approve&token=' + token;
+        String rejectUrl  = siteBaseUrl + '/apex/TimesheetApprovalPage?action=reject&token='  + token;
         
         // Calculate totals
         Decimal totalHours = 0;
@@ -335,7 +287,7 @@ public without sharing class TimesheetApprovalService {
             html += '<tr>';
             html += '<td style="padding: 8px; border: 1px solid #ddd;">' + entry.Date__c.format() + '</td>';
             html += '<td style="padding: 8px; border: 1px solid #ddd;">' + (entry.Project__r.Name != null ? entry.Project__r.Name : '-') + '</td>';
-            html += '<td style="padding: 8px; border: 1px solid #ddd;">' + (entry.Task__c != null ? entry.Task__c : '-') + '</td>';
+            html += '<td style="padding: 8px; border: 1px solid #ddd;">' + (entry.Tasks__c != null ? entry.Tasks__c : '-') + '</td>';
             html += '<td style="padding: 8px; border: 1px solid #ddd; text-align: right;">' + entry.Total_Hours__c + '</td>';
             html += '</tr>';
         }
@@ -415,15 +367,36 @@ public without sharing class TimesheetApprovalService {
             sheet.Approval_Token__c = null; // Invalidate token
             update sheet;
             
-            // Update all related entries
+            // ⭐ SMART UPDATE: Only update Submitted entries — never overwrite already-Approved ones
             List<TimesheetEntry__c> entries = [
-                SELECT Id FROM TimesheetEntry__c WHERE Timesheet__c = :sheet.Id
+                SELECT Id, Approval_Status__c FROM TimesheetEntry__c WHERE Timesheet__c = :sheet.Id
             ];
             
+            List<TimesheetEntry__c> toUpdate = new List<TimesheetEntry__c>();
             for (TimesheetEntry__c entry : entries) {
-                entry.Approval_Status__c = sheet.Approval_Status__c;
+                if (entry.Approval_Status__c == 'Submitted') {
+                    entry.Approval_Status__c = (action == 'approve') ? 'Approved' : 'Rejected';
+                    toUpdate.add(entry);
+                }
+                // Already Approved entries are deliberately left unchanged
             }
-            update entries;
+            if (!toUpdate.isEmpty()) update toUpdate;
+            
+            // ⭐ SMART PARENT STATUS: Recompute sheet status based on ALL entry statuses
+            Boolean allApproved = true;
+            Boolean anyRejected = false;
+            Boolean anySubmitted = false;
+            for (TimesheetEntry__c e : [
+                SELECT Approval_Status__c FROM TimesheetEntry__c WHERE Timesheet__c = :sheet.Id
+            ]) {
+                if (e.Approval_Status__c != 'Approved') allApproved = false;
+                if (e.Approval_Status__c == 'Rejected')  anyRejected = true;
+                if (e.Approval_Status__c == 'Submitted') anySubmitted = true;
+            }
+            if (allApproved)       sheet.Approval_Status__c = 'Approved';
+            else if (anyRejected)  sheet.Approval_Status__c = 'Rejected';
+            else if (anySubmitted) sheet.Approval_Status__c = 'Submitted';
+            update sheet;
             
             // Send confirmation email to employee
             sendEmployeeNotificationEmail(sheet, action, comments);
