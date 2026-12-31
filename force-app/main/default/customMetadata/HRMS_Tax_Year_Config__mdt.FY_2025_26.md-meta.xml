@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>FY 2025-26</label>
+    <protected>false</protected>
+    <values>
+        <field>Financial_Year__c</field>
+        <value xsi:type="xsd:string">2025-26</value>
+    </values>
+    <values>
+        <field>Applicable_IT_Act__c</field>
+        <value xsi:type="xsd:string">IT Act 1961</value>
+    </values>
+    <values>
+        <field>Is_Active__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>New_Regime_Default__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>Std_Deduction_New_Regime__c</field>
+        <value xsi:type="xsd:double">75000</value>
+    </values>
+    <values>
+        <field>Std_Deduction_Old_Regime__c</field>
+        <value xsi:type="xsd:double">50000</value>
+    </values>
+    <values>
+        <field>Basic_Exemption_New__c</field>
+        <value xsi:type="xsd:double">400000</value>
+    </values>
+    <values>
+        <field>Basic_Exemption_Old__c</field>
+        <value xsi:type="xsd:double">250000</value>
+    </values>
+    <values>
+        <field>Max_New_Income_Limit__c</field>
+        <value xsi:type="xsd:double">1200000</value>
+    </values>
+    <values>
+        <field>Rebate_87A_New_Income_Limit__c</field>
+        <value xsi:type="xsd:double">1200000</value>
+    </values>
+    <values>
+        <field>Rebate_87A_New_Amount__c</field>
+        <value xsi:type="xsd:double">60000</value>
+    </values>
+    <values>
+        <field>Rebate_87A_Old_Income_Limit__c</field>
+        <value xsi:type="xsd:double">500000</value>
+    </values>
+    <values>
+        <field>Rebate_87A_Old_Amount__c</field>
+        <value xsi:type="xsd:double">12500</value>
+    </values>
+    <values>
+        <field>Cess_Rate__c</field>
+        <value xsi:type="xsd:double">4</value>
+    </values>
+    <values>
+        <field>Max_80C__c</field>
+        <value xsi:type="xsd:double">150000</value>
+    </values>
+    <values>
+        <field>Max_80D_Self__c</field>
+        <value xsi:type="xsd:double">25000</value>
+    </values>
+    <values>
+        <field>Max_80D_Parents__c</field>
+        <value xsi:type="xsd:double">25000</value>
+    </values>
+    <values>
+        <field>Max_80D_Parents_Senior__c</field>
+        <value xsi:type="xsd:double">50000</value>
+    </values>
+    <values>
+        <field>Max_80CCD1B_NPS__c</field>
+        <value xsi:type="xsd:double">50000</value>
+    </values>
+    <values>
+        <field>Max_80TTA__c</field>
+        <value xsi:type="xsd:double">10000</value>
+    </values>
+    <values>
+        <field>Max_24b_HomeLoan__c</field>
+        <value xsi:type="xsd:double">200000</value>
+    </values>
+    <values>
+        <field>HRA_Metro_Pct__c</field>
+        <value xsi:type="xsd:double">50</value>
+    </values>
+    <values>
+        <field>HRA_NonMetro_Pct__c</field>
+        <value xsi:type="xsd:double">40</value>
+    </values>
+    <values>
+        <field>HRA_10Pct_Basic_Rule__c</field>
+        <value xsi:type="xsd:double">10</value>
+    </values>
+    <values>
+        <field>Surcharge_10Pct_Limit__c</field>
+        <value xsi:type="xsd:double">5000000</value>
+    </values>
+    <values>
+        <field>Surcharge_15Pct_Limit__c</field>
+        <value xsi:type="xsd:double">10000000</value>
+    </values>
+    <values>
+        <field>Surcharge_25Pct_Limit__c</field>
+        <value xsi:type="xsd:double">20000000</value>
+    </values>
+    <values>
+        <field>Surcharge_37Pct_Limit__c</field>
+        <value xsi:type="xsd:double">50000000</value>
+    </values>
+    <values>
+        <field>Surcharge_Max_New_Regime__c</field>
+        <value xsi:type="xsd:double">25</value>
+    </values>
+    <values>
+        <field>Declaration_Open_Month__c</field>
+        <value xsi:type="xsd:double">4</value>
+    </values>
+    <values>
+        <field>Declaration_Lock_Month__c</field>
+        <value xsi:type="xsd:double">2</value>
+    </values>
+    <values>
+        <field>Regime_Lock_Month__c</field>
+        <value xsi:type="xsd:double">3</value>
+    </values>
+</CustomMetadata>

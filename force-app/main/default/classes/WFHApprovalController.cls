@@ -63,6 +63,7 @@ global without sharing class WFHApprovalController {
                 SELECT Id, Status__c,
                        Start_Date__c, End_Date__c,
                        Number_Of_Days__c, Reason__c,
+                       Employee__c,
                        Employee__r.Name, Employee__r.Email,
                        Manager__r.Name,
                        Approval_Level__c,
@@ -103,7 +104,7 @@ global without sharing class WFHApprovalController {
             approvalLevel = rec.Approval_Level__c;
 
             Integer days       = Integer.valueOf(wfh.Number_Of_Days__c);
-            isTwoLevelApproval = (days >= 3);
+            isTwoLevelApproval = WFH_Request.requiresHRApproval(wfh);
 
             if (isPendingManager) {
                 isManagerLevel = true;

@@ -1,0 +1,420 @@
+<template>
+    <div class="cleartax-container">
+        <!-- Top Header Card -->
+        <div class="header-card slds-p-around_medium">
+            <div class="slds-grid slds-grid_vertical-align-center slds-wrap">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_8-of-12">
+                    <div class="slds-media slds-media_center">
+                        <div class="slds-media__figure">
+                            <span class="calc-icon-badge">⚖️</span>
+                        </div>
+                        <div class="slds-media__body">
+                            <h2 class="header-title">Income Tax Regime Calculator & Selection (FY {financialYear})</h2>
+                            <p class="header-subtitle">
+                                Compare Old vs New Tax Regime with your pre-filled salary details and pick the regime that maximizes your take-home pay.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-text-align_right slds-m-top_x-small">
+                    <template if:true={isRegimeLocked}>
+                        <span class="status-pill status-locked">🔒 LOCKED FOR FY {financialYear}</span>
+                    </template>
+                    <template if:false={isRegimeLocked}>
+                        <span class="status-pill status-open">📅 DECLARATION WINDOW OPEN</span>
+                    </template>
+                </div>
+            </div>
+
+            <!-- Lock Banner / Notice -->
+            <div class={bannerClass}>
+                <div class="slds-media slds-media_center">
+                    <div class="slds-media__figure">
+                        <template if:true={isRegimeLocked}>
+                            <lightning-icon icon-name="utility:lock" size="small" variant="inverse"></lightning-icon>
+                        </template>
+                        <template if:false={isRegimeLocked}>
+                            <lightning-icon icon-name="utility:info" size="small" variant="info"></lightning-icon>
+                        </template>
+                    </div>
+                    <div class="slds-media__body">
+                        <p class="banner-text">{lockBannerMessage}</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <template if:true={isLoading}>
+            <div class="spinner-holder">
+                <lightning-spinner alternative-text="Calculating ClearTax simulation..." size="medium"></lightning-spinner>
+            </div>
+        </template>
+
+        <template if:true={error}>
+            <div class="slds-notify slds-notify_alert slds-theme_alert-texture slds-theme_error slds-m-vertical_medium slds-radius" role="alert">
+                <span class="slds-assistive-text">error</span>
+                <h2>{error}</h2>
+            </div>
+        </template>
+
+        <template if:true={comparison}>
+            <!-- Interactive Input Drawer (Collapsible) -->
+            <div class="interactive-input-card slds-m-top_medium">
+                <div class="card-inner-header slds-grid slds-grid_align-spread slds-p-around_small">
+                    <div>
+                        <h3 class="section-title">
+                            <span class="slds-m-right_x-small">📝</span> 
+                            1. Your Salary & Investment Assumptions
+                        </h3>
+                        <p class="section-desc">Salary details are pre-filled from your official compensation record. You can simulate deductions below.</p>
+                    </div>
+                    <div>
+                        <lightning-button-icon 
+                            icon-name={toggleInputIcon} 
+                            variant="border-filled" 
+                            onclick={toggleInputSection}
+                            alternative-text="Toggle Input Form"
+                        ></lightning-button-icon>
+                    </div>
+                </div>
+
+                <template if:true={showInputs}>
+                    <div class="slds-p-around_medium input-grid-bg">
+                        <div class="slds-grid slds-wrap slds-gutters">
+                            <!-- Pre-filled Salary -->
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="Annual Gross Salary (CTC) (₹)" 
+                                    value={annualGross} 
+                                    disabled="true" 
+                                ></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="Freelancing / Other Income (₹)" 
+                                    value={customFreelance} 
+                                    onchange={handleInputChange} 
+                                    name="customFreelance" 
+                                    disabled={isRegimeLocked}
+                                ></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="Savings Bank Interest (80TTA) (₹)" 
+                                    value={customSavings} 
+                                    onchange={handleInputChange} 
+                                    name="customSavings" 
+                                    disabled={isRegimeLocked}
+                                ></lightning-input>
+                            </div>
+
+                            <!-- Deductions -->
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="Section 80C (PPF, ELSS, EPF, LIC) (₹)" 
+                                    value={custom80C} 
+                                    onchange={handleInputChange} 
+                                    name="custom80C" 
+                                    max="150000"
+                                    disabled={isRegimeLocked}
+                                ></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="Section 80D (Health Insurance) (₹)" 
+                                    value={custom80D} 
+                                    onchange={handleInputChange} 
+                                    name="custom80D" 
+                                    max="75000"
+                                    disabled={isRegimeLocked}
+                                ></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="Home Loan Interest (24b) (₹)" 
+                                    value={customHomeLoan} 
+                                    onchange={handleInputChange} 
+                                    name="customHomeLoan" 
+                                    max="200000"
+                                    disabled={isRegimeLocked}
+                                ></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="NPS Tier 1 (80CCD 1B) (₹)" 
+                                    value={customNps} 
+                                    onchange={handleInputChange} 
+                                    name="customNps" 
+                                    max="50000"
+                                    disabled={isRegimeLocked}
+                                ></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    label="Annual Rent Paid (for HRA Exemption) (₹)" 
+                                    value={customRent} 
+                                    onchange={handleInputChange} 
+                                    name="customRent" 
+                                    disabled={isRegimeLocked}
+                                ></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12 slds-m-bottom_small slds-grid slds-grid_vertical-align-end slds-grid_align-end">
+                                <lightning-button 
+                                    variant="brand-outline" 
+                                    label="Recalculate Comparison" 
+                                    icon-name="utility:refresh" 
+                                    onclick={handleRecalculate}
+                                    disabled={isRegimeLocked}
+                                ></lightning-button>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+            </div>
+
+            <!-- ClearTax Side-by-Side Comparison Table (Image 2 Replica) -->
+            <div class="cleartax-table-card slds-m-top_medium">
+                <div class="card-inner-header slds-p-around_small">
+                    <h3 class="section-title">
+                        <span class="slds-m-right_x-small">📊</span> 
+                        2. ClearTax Side-by-Side Comparison (FY {financialYear})
+                    </h3>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="cleartax-table">
+                        <thead>
+                            <tr>
+                                <th class="col-particulars">Particulars</th>
+                                <th class="col-old">Old Tax Regime (With Deductions)</th>
+                                <th class="col-new">New Tax Regime (Default / Lower Slabs)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="td-lbl">Salary Income</td>
+                                <td class="td-num">₹{formattedSalaryIncome}</td>
+                                <td class="td-num">₹{formattedSalaryIncome}</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-lbl">Less: Standard Deduction</td>
+                                <td class="td-num text-deduction">-₹{formattedStdDeductionOld}</td>
+                                <td class="td-num text-deduction">-₹{formattedStdDeductionNew}</td>
+                            </tr>
+                            <tr class="row-highlight">
+                                <td class="td-lbl"><strong>Taxable Salary</strong></td>
+                                <td class="td-num"><strong>₹{formattedTaxableSalaryOld}</strong></td>
+                                <td class="td-num"><strong>₹{formattedTaxableSalaryNew}</strong></td>
+                            </tr>
+                            <tr>
+                                <td class="td-lbl">Freelancing / Business Income</td>
+                                <td class="td-num">₹{formattedFreelanceIncome}</td>
+                                <td class="td-num">₹{formattedFreelanceIncome}</td>
+                            </tr>
+                            <tr>
+                                <td class="td-lbl">Savings Bank Interest</td>
+                                <td class="td-num">₹{formattedSavingsInterest}</td>
+                                <td class="td-num">₹{formattedSavingsInterest}</td>
+                            </tr>
+                            <tr class="row-highlight">
+                                <td class="td-lbl"><strong>Gross Total Income</strong></td>
+                                <td class="td-num"><strong>₹{formattedGrossTotalOld}</strong></td>
+                                <td class="td-num"><strong>₹{formattedGrossTotalNew}</strong></td>
+                            </tr>
+                            <tr class="row-header">
+                                <td colspan="3" class="td-section-head">Less: Chapter VI-A Deductions &amp; Exemptions</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-indent">• Section 80C (PPF, ELSS, EPF, LIC)</td>
+                                <td class="td-num text-deduction">₹{formatted80C}</td>
+                                <td class="td-num text-nil">Nil</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-indent">• Section 80D (Health Insurance)</td>
+                                <td class="td-num text-deduction">₹{formatted80D}</td>
+                                <td class="td-num text-nil">Nil</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-indent">• Section 24(b) Home Loan Interest</td>
+                                <td class="td-num text-deduction">₹{formattedHomeLoan}</td>
+                                <td class="td-num text-nil">Nil</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-indent">• Section 80CCD(1B) NPS Tier 1</td>
+                                <td class="td-num text-deduction">₹{formattedNps}</td>
+                                <td class="td-num text-nil">Nil</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-indent">• Savings Bank Interest (80TTA)</td>
+                                <td class="td-num text-deduction">₹{formatted80TTA}</td>
+                                <td class="td-num text-nil">Nil</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-indent">• HRA Exemption (Rent Paid)</td>
+                                <td class="td-num text-deduction">₹{formattedHraExempt}</td>
+                                <td class="td-num text-nil">Nil</td>
+                            </tr>
+                            <tr class="row-highlight">
+                                <td class="td-lbl"><strong>Total Deductions Claimed</strong></td>
+                                <td class="td-num text-deduction"><strong>₹{formattedTotalDeductionsOld}</strong></td>
+                                <td class="td-num text-nil"><strong>Nil</strong></td>
+                            </tr>
+                            <tr class="row-taxable">
+                                <td class="td-lbl"><strong>Net Taxable Income</strong></td>
+                                <td class="td-num"><strong>₹{formattedTaxableIncomeOld}</strong></td>
+                                <td class="td-num"><strong>₹{formattedTaxableIncomeNew}</strong></td>
+                            </tr>
+                            <tr>
+                                <td class="td-lbl">Basic Tax as per Slabs</td>
+                                <td class="td-num">₹{formattedBasicTaxOld}</td>
+                                <td class="td-num">₹{formattedBasicTaxNew}</td>
+                            </tr>
+                            <tr class="row-sub">
+                                <td class="td-lbl">Less: Section 87A Tax Rebate</td>
+                                <td class="td-num text-deduction">-₹{formattedRebateOld}</td>
+                                <td class="td-num text-deduction">-₹{formattedRebateNew}</td>
+                            </tr>
+                            <tr>
+                                <td class="td-lbl">Add: Health &amp; Education Cess (4%)</td>
+                                <td class="td-num">₹{formattedCessOld}</td>
+                                <td class="td-num">₹{formattedCessNew}</td>
+                            </tr>
+                            <tr class="row-final-tax">
+                                <td class="td-lbl"><strong>Total Annual Tax Payable</strong></td>
+                                <td class="td-num"><span class={oldTaxBadgeClass}>₹{formattedTotalTaxOld}</span></td>
+                                <td class="td-num"><span class={newTaxBadgeClass}>₹{formattedTotalTaxNew}</span></td>
+                            </tr>
+                            <tr class="row-monthly-tds">
+                                <td class="td-lbl"><strong>Estimated Monthly Salary TDS</strong></td>
+                                <td class="td-num td-tds">₹{formattedMonthlyTdsOld} / mo</td>
+                                <td class="td-num td-tds">₹{formattedMonthlyTdsNew} / mo</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Smart Recommendation Banner -->
+            <div class={recommendationBannerClass} style="margin-top: 1rem;">
+                <div class="slds-media slds-media_center">
+                    <div class="slds-media__figure">
+                        <span class="rec-icon">💡</span>
+                    </div>
+                    <div class="slds-media__body">
+                        <h4 class="rec-heading">ClearTax Recommendation for You:</h4>
+                        <p class="rec-summary">{comparison.recommendationSummary}</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Regime Selection & Confirmation Section -->
+            <div class="regime-selection-card slds-m-top_medium">
+                <div class="card-inner-header slds-p-around_small">
+                    <h3 class="section-title">
+                        <span class="slds-m-right_x-small">🎯</span> 
+                        3. Choose and Confirm Your Tax Regime for FY {financialYear}
+                    </h3>
+                </div>
+
+                <div class="slds-p-around_medium">
+                    <div class="slds-grid slds-gutters slds-wrap">
+                        <!-- Old Regime Choice Card -->
+                        <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12 slds-m-bottom_small">
+                            <div class={oldChoiceCardClass} onclick={handleSelectOldRegime}>
+                                <div class="slds-grid slds-grid_align-spread slds-m-bottom_x-small">
+                                    <h4 class="choice-title">Old Tax Regime</h4>
+                                    <template if:true={isOldRecommended}>
+                                        <span class="recommended-badge">🌟 RECOMMENDED</span>
+                                    </template>
+                                </div>
+                                <p class="choice-desc">Benefit from 80C, 80D, HRA, and Home Loan interest deductions.</p>
+                                <div class="choice-tax-info">
+                                    <div>Annual Tax: <strong>₹{formattedTotalTaxOld}</strong></div>
+                                    <div>Monthly TDS: <strong class="tds-amount">₹{formattedMonthlyTdsOld}</strong></div>
+                                </div>
+                                <div class="choice-radio slds-m-top_small">
+                                    <input type="radio" name="regimeSelect" checked={isOldSelected} disabled={isRegimeLocked}/>
+                                    <label class="slds-m-left_x-small">Select Old Regime</label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- New Regime Choice Card -->
+                        <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12 slds-m-bottom_small">
+                            <div class={newChoiceCardClass} onclick={handleSelectNewRegime}>
+                                <div class="slds-grid slds-grid_align-spread slds-m-bottom_x-small">
+                                    <h4 class="choice-title">New Tax Regime</h4>
+                                    <template if:true={isNewRecommended}>
+                                        <span class="recommended-badge">🌟 RECOMMENDED</span>
+                                    </template>
+                                </div>
+                                <p class="choice-desc">Concessional tax slabs, ₹75,000 standard deduction, and zero proof requirements.</p>
+                                <div class="choice-tax-info">
+                                    <div>Annual Tax: <strong>₹{formattedTotalTaxNew}</strong></div>
+                                    <div>Monthly TDS: <strong class="tds-amount">₹{formattedMonthlyTdsNew}</strong></div>
+                                </div>
+                                <div class="choice-radio slds-m-top_small">
+                                    <input type="radio" name="regimeSelect" checked={isNewSelected} disabled={isRegimeLocked}/>
+                                    <label class="slds-m-left_x-small">Select New Regime</label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Confirmation Action Section -->
+                    <template if:false={isRegimeLocked}>
+                        <div class="confirmation-box slds-m-top_medium slds-p-around_medium">
+                            <lightning-input 
+                                type="checkbox" 
+                                label={declarationAgreementText} 
+                                checked={hasAgreedToDeclaration} 
+                                onchange={handleAgreementChange}
+                                class="slds-m-bottom_small"
+                            ></lightning-input>
+                            
+                            <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                                <div class="slds-text-body_small slds-text-color_weak">
+                                    ⚠️ Once confirmed, your selection is locked for the entire Financial Year under CBDT Section 115BAC.
+                                </div>
+                                <lightning-button 
+                                    variant="brand" 
+                                    label="Confirm &amp; Lock My Tax Regime" 
+                                    icon-name="utility:lock" 
+                                    onclick={handleConfirmAndLock} 
+                                    disabled={isConfirmDisabled}
+                                ></lightning-button>
+                            </div>
+                        </div>
+                    </template>
+
+                    <!-- Locked State Certificate -->
+                    <template if:true={isRegimeLocked}>
+                        <div class="locked-certificate slds-m-top_medium slds-p-around_medium">
+                            <div class="slds-grid slds-grid_vertical-align-center">
+                                <div class="cert-icon slds-m-right_medium">📜</div>
+                                <div>
+                                    <h4 class="cert-title">Tax Regime Selection Confirmed &amp; Locked</h4>
+                                    <p class="cert-detail">
+                                        Your tax deduction for FY {financialYear} is actively configured under the <strong>{currentRegime}</strong>.
+                                    </p>
+                                    <p class="cert-meta">
+                                        Confirmed by {employeeName} on {confirmedDateStr}. Contact HR/Finance Admin if an exceptional unlock is required.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    </template>
+
+                </div>
+            </div>
+        </template>
+    </div>
+</template>

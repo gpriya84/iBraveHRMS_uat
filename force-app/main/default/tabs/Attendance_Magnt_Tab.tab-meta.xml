@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomTab xmlns="http://soap.sforce.com/2006/04/metadata">
+    <description>Attendance Management tab includes Attendance sheet and monthly attendance</description>
+    <label>Attendance Magnt Tab</label>
+    <lwcComponent>attendanceManagementTabs</lwcComponent>
+    <motif>Custom33: Desk</motif>
+</CustomTab>

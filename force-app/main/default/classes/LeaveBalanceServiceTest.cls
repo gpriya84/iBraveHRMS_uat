@@ -205,4 +205,211 @@ public class LeaveBalanceServiceTest {
         // Forces empty existingBalancesMap
         System.assert(true);
     }
+
+    // TEST 13: Production leave codes QCL and QSL prorate for mid-year joiners and give full 12 to prior-year joiners
+    @isTest static void testQCLAndQSL_NewJoinerProration() {
+        Profile p = [SELECT Id FROM Profile WHERE Name='Standard User' LIMIT 1];
+        String curYr = String.valueOf(Date.today().year());
+        Integer yrInt = Date.today().year();
+
+        List<Leave_Type__c> prodTypes = new List<Leave_Type__c>{
+            new Leave_Type__c(Leave_Type_Name__c='Casual QCL', Leave_Code__c='QCL', Default_Allocation__c=12, Applicable_Employment_Types__c='Full Time', Applicable_Gender__c='All', Requires_Marital_Status__c='Any', Is_Active__c=true),
+            new Leave_Type__c(Leave_Type_Name__c='Sick QSL', Leave_Code__c='QSL', Default_Allocation__c=12, Applicable_Employment_Types__c='Full Time', Applicable_Gender__c='All', Requires_Marital_Status__c='Any', Is_Active__c=true)
+        };
+        insert prodTypes;
+
+        User julyJoiner = new User(
+            FirstName='July', LastName='Joiner', Email='july@test.com',
+            Username='julyjoin'+System.currentTimeMillis()+'@test.com', Alias='jul',
+            TimeZoneSidKey='America/Los_Angeles', LocaleSidKey='en_US',
+            EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', ProfileId=p.Id,
+            Employment_Type__c='Full Time', Employee_Category__c='On-Role(Team Member)',
+            Employee_IDs__c='J901', Date_of_Joining__c=Date.newInstance(yrInt, 7, 15),
+            Gender__c='Male', Marital_Status__c='Single', IsActive=true
+        );
+        insert julyJoiner;
+
+        User oldEmp = [SELECT Id FROM User WHERE LastName='Long' LIMIT 1];
+
+        Test.startTest();
+        LeaveBalanceService.createEligibleBalancesForEmployee(julyJoiner.Id, curYr);
+        LeaveBalanceService.createEligibleBalancesForEmployee(oldEmp.Id, curYr);
+        Test.stopTest();
+
+        Map<String, Decimal> julyAlloc = new Map<String, Decimal>();
+        for (Employee_Leave_Balance__c b : [
+            SELECT Leave_Type__r.Leave_Code__c, Total_Allocated__c, Carried_Forward__c
+            FROM Employee_Leave_Balance__c
+            WHERE Employee__c = :julyJoiner.Id AND Year__c = :curYr
+            AND Leave_Type__r.Leave_Code__c IN ('QCL', 'QSL')
+        ]) {
+            julyAlloc.put(b.Leave_Type__r.Leave_Code__c, b.Total_Allocated__c);
+            System.assertEquals(0, b.Carried_Forward__c, 'QCL/QSL must not carry forward');
+        }
+        System.assertEquals(6, julyAlloc.get('QCL'), 'July joiner should get 6 QCL (Jul-Dec)');
+        System.assertEquals(6, julyAlloc.get('QSL'), 'July joiner should get 6 QSL (Jul-Dec)');
+
+        for (Employee_Leave_Balance__c b : [
+            SELECT Total_Allocated__c FROM Employee_Leave_Balance__c
+            WHERE Employee__c = :oldEmp.Id AND Year__c = :curYr
+            AND Leave_Type__r.Leave_Code__c IN ('QCL', 'QSL')
+        ]) {
+            System.assertEquals(12, b.Total_Allocated__c, 'Prior-year joiner should get full 12 QCL/QSL');
+        }
+    }
+
+    // TEST 14: Earned Leave (EL) carry forward (<= 45 cap) and continuous monthly accrual even after usage
+    @isTest static void testEarnedLeave_CarryForwardCapAndContinuousAccrualAfterUse() {
+        Profile p = [SELECT Id FROM Profile WHERE Name='Standard User' LIMIT 1];
+        String curYr = String.valueOf(Date.today().year());
+        String prevYr = String.valueOf(Date.today().year() - 1);
+
+        Leave_Type__c elType = new Leave_Type__c(
+            Leave_Type_Name__c='Earned Leave', Leave_Code__c='EL',
+            Default_Allocation__c=12, Applicable_Employment_Types__c='Full Time',
+            Applicable_Gender__c='All', Requires_Marital_Status__c='Any',
+            Carry_Forward_Allowed__c=false, Is_Active__c=true
+        );
+        insert elType;
+
+        User veteran = new User(
+            FirstName='Vet', LastName='Employee', Email='vet@test.com',
+            Username='vetemp'+System.currentTimeMillis()+'@test.com', Alias='vet',
+            TimeZoneSidKey='America/Los_Angeles', LocaleSidKey='en_US',
+            EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', ProfileId=p.Id,
+            Employment_Type__c='Full Time', Employee_Category__c='On-Role(Team Member)',
+            Employee_IDs__c='V901', Date_of_Joining__c=Date.today().addYears(-3),
+            Gender__c='Male', Marital_Status__c='Married', IsActive=true
+        );
+        insert veteran;
+
+        // Prior year closed with 12 allocated - 4 used = 8 remaining
+        insert new Employee_Leave_Balance__c(
+            Employee__c=veteran.Id, Leave_Type__c=elType.Id, Year__c=prevYr,
+            Total_Allocated__c=12, Used__c=4, Booked__c=0, Pending_Approval__c=0,
+            Carried_Forward__c=0, Is_Active__c=true, Is_Eligible__c=true
+        );
+
+        Test.startTest();
+        LeaveBalanceService.createEligibleBalancesForEmployee(veteran.Id, curYr);
+
+        Employee_Leave_Balance__c curBal = [
+            SELECT Id, Total_Allocated__c, Carried_Forward__c, Available__c, Used__c
+            FROM Employee_Leave_Balance__c
+            WHERE Employee__c = :veteran.Id AND Leave_Type__c = :elType.Id AND Year__c = :curYr
+            LIMIT 1
+        ];
+        System.assertEquals(8, curBal.Carried_Forward__c, 'Unused prior-year EL must carry forward');
+        Decimal expectedAlloc = curBal.Total_Allocated__c;
+        System.assert(expectedAlloc > 0, 'Veteran employee should accrue new EL in current year');
+        System.assert(expectedAlloc + curBal.Carried_Forward__c <= 45, 'Total EL must respect 45-day cap');
+
+        // Consume EL mid-year and verify monthly accrual refresh still updates Total_Allocated__c
+        curBal.Used__c = 2;
+        curBal.Pending_Approval__c = 1;
+        curBal.Total_Allocated__c = 0;
+        update curBal;
+
+        LeaveBalanceService.createEligibleBalancesForEmployee(veteran.Id, curYr);
+        Test.stopTest();
+
+        Employee_Leave_Balance__c refreshed = [
+            SELECT Total_Allocated__c, Carried_Forward__c
+            FROM Employee_Leave_Balance__c WHERE Id = :curBal.Id
+        ];
+        System.assertEquals(expectedAlloc, refreshed.Total_Allocated__c,
+            'EL Total_Allocated__c must continue updating even when Used__c / Pending_Approval__c > 0');
+        System.assertEquals(8, refreshed.Carried_Forward__c);
+    }
+
+    // TEST 15: EL carry-forward + accrual respects 45-day maximum cap
+    @isTest static void testEarnedLeave_45DayCap() {
+        User emp = [SELECT Id FROM User WHERE LastName='Long' LIMIT 1];
+        emp.Date_of_Joining__c = Date.today().addYears(-5);
+        update emp;
+
+        String curYr = String.valueOf(Date.today().year());
+        String prevYr = String.valueOf(Date.today().year() - 1);
+        Leave_Type__c elType = new Leave_Type__c(
+            Leave_Type_Name__c='Earned Leave Cap', Leave_Code__c='EL',
+            Default_Allocation__c=12, Applicable_Employment_Types__c='Full Time',
+            Applicable_Gender__c='All', Requires_Marital_Status__c='Any',
+            Is_Active__c=true
+        );
+        insert elType;
+
+        insert new Employee_Leave_Balance__c(
+            Employee__c=emp.Id, Leave_Type__c=elType.Id, Year__c=prevYr,
+            Total_Allocated__c=42, Used__c=2, Booked__c=0, Pending_Approval__c=0,
+            Carried_Forward__c=0, Is_Active__c=true, Is_Eligible__c=true
+        );
+
+        Test.startTest();
+        LeaveBalanceService.createEligibleBalancesForEmployee(emp.Id, curYr);
+        Test.stopTest();
+
+        Employee_Leave_Balance__c curBal = [
+            SELECT Total_Allocated__c, Carried_Forward__c
+            FROM Employee_Leave_Balance__c
+            WHERE Employee__c = :emp.Id AND Leave_Type__c = :elType.Id AND Year__c = :curYr
+            LIMIT 1
+        ];
+        System.assertEquals(40, curBal.Carried_Forward__c);
+        System.assertEquals(45, curBal.Total_Allocated__c + curBal.Carried_Forward__c,
+            'Carried Forward (40) + New Accrual must cap strictly at 45');
+    }
+
+    // TEST 16: Option A Intern policy - no leave balances created and stray rows deactivated
+    @isTest static void testInternExcluded_ServiceBatchAndAdminSync() {
+        Profile p = [SELECT Id FROM Profile WHERE Name='Standard User' LIMIT 1];
+        String curYr = String.valueOf(Date.today().year());
+        Leave_Type__c clType = [SELECT Id FROM Leave_Type__c WHERE Leave_Code__c='CL' LIMIT 1];
+
+        User internUser = new User(
+            FirstName='Akash', LastName='InternUser', Email='intern.opt@test.com',
+            Username='internopt'+System.currentTimeMillis()+'@test.com', Alias='intn',
+            TimeZoneSidKey='America/Los_Angeles', LocaleSidKey='en_US',
+            EmailEncodingKey='UTF-8', LanguageLocaleKey='en_US', ProfileId=p.Id,
+            Employment_Type__c='Full Time', Employee_Category__c='Unpaid Intern',
+            Employee_IDs__c='INT001', Date_of_Joining__c=Date.today().addMonths(-3),
+            Gender__c='Male', Marital_Status__c='Single', IsActive=true
+        );
+        insert internUser;
+
+        // Pre-existing stray record (simulating old data before fix)
+        Employee_Leave_Balance__c stray = new Employee_Leave_Balance__c(
+            Employee__c=internUser.Id, Leave_Type__c=clType.Id, Year__c=curYr,
+            Total_Allocated__c=12, Is_Active__c=true, Is_Eligible__c=true
+        );
+        insert stray;
+
+        Test.startTest();
+        LeaveBalanceService.createEligibleBalancesForEmployee(internUser.Id, curYr);
+        LeaveAdminController.syncAllBalances();
+
+        List<Employee_Leave_Balance__c> internBals = [
+            SELECT Id, Is_Active__c, Is_Eligible__c, Eligibility_Reason__c
+            FROM Employee_Leave_Balance__c
+            WHERE Employee__c = :internUser.Id AND Year__c = :curYr
+        ];
+        System.assertEquals(1, internBals.size(), 'Intern must not get any newly created balance rows');
+        System.assertEquals(false, internBals[0].Is_Active__c, 'Stray balance must be deactivated');
+        System.assertEquals(false, internBals[0].Is_Eligible__c, 'Stray balance must be marked ineligible');
+
+        // Simulate Intern converting to On-Role(Team Member)
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            internUser.Employee_Category__c = 'On-Role(Team Member)';
+            update internUser;
+        }
+        LeaveBalanceService.createEligibleBalancesForEmployee(internUser.Id, curYr);
+        Test.stopTest();
+
+        Employee_Leave_Balance__c convertedBal = [
+            SELECT Is_Active__c, Is_Eligible__c, Total_Allocated__c
+            FROM Employee_Leave_Balance__c
+            WHERE Id = :stray.Id
+        ];
+        System.assertEquals(true, convertedBal.Is_Active__c, 'Converted Intern balance must reactivate');
+        System.assertEquals(true, convertedBal.Is_Eligible__c, 'Converted Intern must become eligible');
+    }
 }

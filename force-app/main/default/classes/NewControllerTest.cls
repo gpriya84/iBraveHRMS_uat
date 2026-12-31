@@ -748,4 +748,128 @@ private class NewControllerTest {
         Test.stopTest();
         System.assert(true);
     }
+
+    @isTest
+    static void testGetODSiteBaseUrl_And_BuildODApprovalUrl() {
+        User emp = [SELECT Id FROM User WHERE Email = 'emp_nc@testorg.com' LIMIT 1];
+        NewController.cachedODSiteBaseUrl = null;
+
+        Test.startTest();
+        String baseUrl = NewController.getODSiteBaseUrl();
+        String cachedUrl = NewController.getODSiteBaseUrl();
+        String signedWithApprover = NewController.buildODApprovalUrl('a0Z000000000001AAA', emp.Id);
+        String signedFallback = NewController.buildODApprovalUrl('a0Z000000000002AAA', null);
+        Test.stopTest();
+
+        System.assert(String.isNotBlank(baseUrl), 'Base URL should resolve dynamically');
+        System.assertEquals(baseUrl, cachedUrl, 'Subsequent call should reuse cached base URL');
+        System.assert(!baseUrl.endsWith('/'), 'Base URL should not have trailing slash');
+        System.assert(signedWithApprover.contains('/apex/ODvfpage?id=a0Z000000000001AAA'));
+        System.assert(signedWithApprover.contains('&approver=' + emp.Id));
+        System.assert(signedWithApprover.contains('&sig='));
+        System.assert(!signedFallback.contains('&approver='), 'Null approver should omit approver param');
+        System.assert(signedFallback.contains('&sig='));
+    }
+
+    @isTest
+    static void testCreateODAttendance_SetsEmployeeReceiptFlag() {
+        User emp = [SELECT Id, Name, Email, ManagerId, Manager.Name, Manager.Email FROM User WHERE Email = 'emp_nc@testorg.com' LIMIT 1];
+        Date d = Date.today().addDays(-14);
+        Map<String, Object> p = basePayload(emp.Id, 'Work from Home', d);
+        p.put('OD_Reason__c', 'Testing employee confirmation receipt delivery');
+
+        Test.startTest();
+        Map<String, Object> res = NewController.createODAttendance(p);
+        Integer invocations = Limits.getEmailInvocations();
+        Test.stopTest();
+
+        System.assertEquals(true, res.get('success'), 'OD creation should succeed');
+        System.assertEquals(true, res.get('emailSent'), 'Manager email should send');
+        System.assertEquals(true, res.get('employeeReceiptSent'), 'Employee receipt should send: ' + res.get('employeeReceiptError'));
+        System.assert(invocations >= 1, 'Expected email invocation(s)');
+    }
+
+    @isTest
+    static void testCreateODAttendance_AsPortalUser() {
+        List<Profile> portalProfiles = [
+            SELECT Id FROM Profile WHERE Name = 'Customer Community login User' LIMIT 1
+        ];
+        if (portalProfiles.isEmpty()) {
+            return;
+        }
+
+        User adminOwner;
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            UserRole portalRole = new UserRole(
+                DeveloperName = 'Portal_OD_Test_Role_' + System.currentTimeMillis(),
+                Name = 'Portal OD Test Role'
+            );
+            insert portalRole;
+
+            Profile sysAdmin = [SELECT Id FROM Profile WHERE Name = 'System Administrator' LIMIT 1];
+            adminOwner = new User(
+                FirstName = 'Role',
+                LastName = 'Owner',
+                Email = 'role_owner_nc@testorg.com',
+                Username = 'role_owner_nc_' + System.currentTimeMillis() + '@testorg.com',
+                Alias = 'rowner',
+                TimeZoneSidKey = 'Asia/Kolkata',
+                LocaleSidKey = 'en_US',
+                EmailEncodingKey = 'UTF-8',
+                LanguageLocaleKey = 'en_US',
+                ProfileId = sysAdmin.Id,
+                UserRoleId = portalRole.Id
+            );
+            insert adminOwner;
+        }
+
+        Account acc;
+        Contact con;
+        System.runAs(adminOwner) {
+            acc = new Account(Name = 'Portal OD Test Account');
+            insert acc;
+            con = new Contact(
+                FirstName = 'Portal',
+                LastName = 'ODUser',
+                Email = 'portal_od_nc@testorg.com',
+                AccountId = acc.Id
+            );
+            insert con;
+        }
+
+        User mgr = [SELECT Id FROM User WHERE Email = 'mgr_nc@testorg.com' LIMIT 1];
+        User portalUser;
+        System.runAs(new User(Id = UserInfo.getUserId())) {
+            portalUser = new User(
+                FirstName = 'Portal',
+                LastName = 'ODUser',
+                Email = 'portal_od_nc@testorg.com',
+                Username = 'portal_od_nc_' + System.currentTimeMillis() + '@testorg.com',
+                Alias = 'podu',
+                TimeZoneSidKey = 'Asia/Kolkata',
+                LocaleSidKey = 'en_US',
+                EmailEncodingKey = 'UTF-8',
+                LanguageLocaleKey = 'en_US',
+                ProfileId = portalProfiles[0].Id,
+                ContactId = con.Id,
+                ManagerId = mgr.Id
+            );
+            insert portalUser;
+        }
+
+        Date d = Date.today().addDays(-15);
+        Map<String, Object> p = basePayload(portalUser.Id, 'Work from Home', d);
+        p.put('OD_Reason__c', 'Testing OD portal user employee receipt delivery');
+
+        Test.startTest();
+        Map<String, Object> res;
+        System.runAs(portalUser) {
+            res = NewController.createODAttendance(p);
+        }
+        Test.stopTest();
+
+        System.assertEquals(true, res.get('success'), 'Portal OD creation should succeed: ' + res.get('error'));
+        System.assertEquals(true, res.get('emailSent'), 'Manager email should send for portal user: ' + res.get('emailError'));
+        System.assertEquals(true, res.get('employeeReceiptSent'), 'Employee receipt should send for portal user: ' + res.get('employeeReceiptError'));
+    }
 }

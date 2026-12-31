@@ -150,4 +150,77 @@ private class ODApprovalControllerTest {
 
         System.assertEquals('Comments are required for rejection.', ctrl.errorMessage);
     }
+
+    @isTest
+    static void testSelfApprovalBlocked() {
+        User emp = createTestUser();
+        Employee_Attendance__c att = new Employee_Attendance__c(
+            Employee_Name__c = emp.Id,
+            Date__c = Date.today(),
+            Work_Location__c = 'Work from Home',
+            Check_In_Time__c = DateTime.now(),
+            Check_Out_Time__c = DateTime.now().addHours(8),
+            OD_Reason__c = 'Self approval security test',
+            OD_Approval_Status__c = 'Pending'
+        );
+        insert att;
+
+        System.runAs(emp) {
+            Test.setCurrentPage(Page.ODvfpage);
+            ApexPages.currentPage().getParameters().put('id', att.Id);
+
+            ODApprovalController ctrl = new ODApprovalController();
+            System.assertEquals(true, ctrl.isSelfAttempt, 'Submitting employee must be flagged as self attempt');
+            System.assertEquals(false, ctrl.isAuthorizedApprover, 'Submitting employee must not be authorized');
+
+            ctrl.approveOD();
+            System.assertEquals('Pending', ctrl.odStatus, 'Status must stay Pending after self-approve attempt');
+        }
+
+        Employee_Attendance__c afterSelf = [
+            SELECT OD_Approval_Status__c FROM Employee_Attendance__c WHERE Id = :att.Id
+        ];
+        System.assertEquals('Pending', afterSelf.OD_Approval_Status__c);
+    }
+
+    @isTest
+    static void testSignedApprovalLinkGeneration() {
+        Employee_Attendance__c att = createAttendanceRecord();
+        String sig1 = NewController.generateODApprovalSignature(att.Id, UserInfo.getUserId());
+        String sig2 = NewController.generateODApprovalSignature(att.Id, UserInfo.getUserId());
+        System.assert(String.isNotBlank(sig1), 'Signature must not be blank');
+        System.assertEquals(sig1, sig2, 'HMAC signature must be deterministic');
+    }
+
+    @isTest
+    static void testGuestSiteSignatureVerification() {
+        Employee_Attendance__c att = createAttendanceRecord();
+        Id mgrId = UserInfo.getUserId();
+        String validSig = NewController.generateODApprovalSignature(att.Id, mgrId);
+
+        ODApprovalController.forceGuestModeForTest = true;
+        try {
+            // 1. Legacy ?emp= unsigned link must be blocked
+            Test.setCurrentPage(Page.ODvfpage);
+            ApexPages.currentPage().getParameters().put('id', att.Id);
+            ApexPages.currentPage().getParameters().put('emp', att.Employee_Name__c);
+            ODApprovalController ctrlEmp = new ODApprovalController();
+            System.assertEquals(false, ctrlEmp.isAuthorizedApprover, 'Unsigned emp link must be blocked');
+            ctrlEmp.rejectOD();
+            System.assertEquals('Pending', ctrlEmp.odStatus);
+
+            // 2. Guest with valid manager signature must succeed
+            Test.setCurrentPage(Page.ODvfpage);
+            ApexPages.currentPage().getParameters().put('id', att.Id);
+            ApexPages.currentPage().getParameters().put('approver', mgrId);
+            ApexPages.currentPage().getParameters().put('sig', validSig);
+            ODApprovalController ctrlValid = new ODApprovalController();
+            System.assertEquals(true, ctrlValid.isAuthorizedApprover, 'Valid signed manager link must authorize');
+            ctrlValid.managerComments = 'Verified by manager';
+            ctrlValid.approveOD();
+            System.assertEquals('Approved', ctrlValid.odStatus);
+        } finally {
+            ODApprovalController.forceGuestModeForTest = false;
+        }
+    }
 }

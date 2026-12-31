@@ -1,4 +1,4 @@
-public with sharing class ContactToUserSyncHandler {
+public without sharing class ContactToUserSyncHandler {
 
     private static final Set<String> ALLOWED_CATEGORIES = new Set<String>{
         'Management',

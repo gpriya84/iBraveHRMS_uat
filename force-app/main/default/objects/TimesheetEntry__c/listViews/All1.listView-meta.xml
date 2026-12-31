@@ -4,7 +4,7 @@
     <columns>NAME</columns>
     <columns>Date__c</columns>
     <columns>Project__c</columns>
-    <columns>Task__c</columns>
+    <columns>Tasks__c</columns>
     <columns>Timesheet__c</columns>
     <columns>Total_Hours__c</columns>
     <columns>Submitted_Date__c</columns>

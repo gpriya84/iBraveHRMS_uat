@@ -1,0 +1,141 @@
+<template>
+    <div class="tax-portal-container">
+        <!-- Header -->
+        <div class="header-section">
+            <lightning-icon icon-name="custom:custom17" size="large"></lightning-icon>
+            <div class="header-text">
+                <h1 class="page-title">Tax Declaration & TDS Calculator</h1>
+                <p class="page-subtitle">Plan your investments and choose the best tax regime for FY {currentYear}</p>
+            </div>
+        </div>
+
+        <template if:true={isLoading}>
+            <div class="spinner-container">
+                <lightning-spinner alternative-text="Loading" size="medium"></lightning-spinner>
+            </div>
+        </template>
+
+        <template if:false={isLoading}>
+            <template if:false={salaryDetails}>
+                <div class="no-salary-alert">
+                    <lightning-icon icon-name="utility:warning" size="small" variant="warning"></lightning-icon>
+                    <span class="slds-m-left_small">No active Salary Details found. You cannot submit a declaration at this time.</span>
+                </div>
+            </template>
+
+            <template if:true={salaryDetails}>
+                <div class="main-grid">
+                    
+                    <!-- Left Column: Investment Inputs -->
+                    <div class="input-card">
+                        <div class="card-header">
+                            <h2><lightning-icon icon-name="utility:moneybag" size="small" class="slds-m-right_small"></lightning-icon> Your Income & Investments</h2>
+                        </div>
+                        
+                        <div class="card-body">
+                            <div class="income-banner">
+                                <span class="income-label">Gross Annual Income</span>
+                                <span class="income-value">₹{formattedGrossSalary}</span>
+                            </div>
+
+                            <div class="form-section-title">Section 10 & Allowances</div>
+                            <lightning-input type="number" label="Annual Rent Paid (For HRA Exemption)" 
+                                value={declaration.Rent_Paid_Annual__c} data-field="Rent_Paid_Annual__c" 
+                                onchange={handleInputChange} formatter="currency" step="1">
+                            </lightning-input>
+
+                            <div class="form-section-title slds-m-top_medium">Chapter VI-A Deductions</div>
+                            <lightning-input type="number" label="Section 80C (PPF, ELSS, LIC, Home Loan Principal)" 
+                                value={declaration.Section_80C_Total__c} data-field="Section_80C_Total__c" 
+                                onchange={handleInputChange} formatter="currency" step="1" 
+                                message-when-range-overflow="Maximum deduction allowed is ₹1,50,000" max="150000">
+                            </lightning-input>
+                            
+                            <lightning-input type="number" label="Section 80D (Health Insurance Premium)" 
+                                value={declaration.Section_80D_Total__c} data-field="Section_80D_Total__c" 
+                                onchange={handleInputChange} formatter="currency" step="1">
+                            </lightning-input>
+
+                            <div class="form-section-title slds-m-top_medium">House Property</div>
+                            <lightning-input type="number" label="Section 24B (Home Loan Interest)" 
+                                value={declaration.Home_Loan_Interest__c} data-field="Home_Loan_Interest__c" 
+                                onchange={handleInputChange} formatter="currency" step="1"
+                                message-when-range-overflow="Maximum deduction allowed is ₹2,00,000" max="200000">
+                            </lightning-input>
+
+                            <div class="action-buttons slds-m-top_large">
+                                <lightning-button variant="brand" label="Calculate Taxes" icon-name="utility:calculator" onclick={calculateTaxes} class="calc-btn"></lightning-button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Right Column: Results & Comparison -->
+                    <div class="results-card">
+                        <div class="card-header">
+                            <h2><lightning-icon icon-name="utility:metrics" size="small" class="slds-m-right_small"></lightning-icon> Regime Comparison</h2>
+                        </div>
+                        
+                        <div class="card-body">
+                            <template if:false={calculationResult}>
+                                <div class="empty-state">
+                                    <img src="/img/chatter/OpenActivities.svg" alt="Calculate" />
+                                    <p>Enter your investments and click calculate to see the comparison between Old and New regimes.</p>
+                                </div>
+                            </template>
+
+                            <template if:true={calculationResult}>
+                                <div class="comparison-grid">
+                                    <div class={oldRegimeClass}>
+                                        <div class="regime-title">Old Regime</div>
+                                        <div class="tax-amount">₹{formattedOldTax}</div>
+                                        <div class="tax-label">Total Annual Tax</div>
+                                    </div>
+                                    <div class="vs-badge">VS</div>
+                                    <div class={newRegimeClass}>
+                                        <div class="regime-title">New Regime</div>
+                                        <div class="tax-amount">₹{formattedNewTax}</div>
+                                        <div class="tax-label">Total Annual Tax</div>
+                                    </div>
+                                </div>
+
+                                <div class="recommendation-banner">
+                                    <lightning-icon icon-name="utility:success" size="small" variant="success"></lightning-icon>
+                                    <div class="rec-text">
+                                        <strong>Recommendation:</strong> Based on your inputs, the 
+                                        <span class="highlight-regime"> {calculationResult.recommendedRegime} </span> 
+                                        is more beneficial for you.
+                                    </div>
+                                </div>
+
+                                <div class="monthly-impact">
+                                    <span class="impact-label">Estimated Monthly TDS:</span>
+                                    <span class="impact-value">₹{formattedMonthlyTds}</span>
+                                </div>
+
+                                <div class="submission-section">
+                                    <lightning-combobox
+                                        name="regime"
+                                        label="Select Your Tax Regime for FY"
+                                        value={declaration.Tax_Regime__c}
+                                        placeholder="Choose Regime"
+                                        options={regimeOptions}
+                                        onchange={handleRegimeChange}
+                                        required>
+                                    </lightning-combobox>
+
+                                    <div class="submit-actions slds-m-top_medium">
+                                        <lightning-button variant="success" label="Submit Declaration to HR" icon-name="utility:save" onclick={saveDeclaration} disabled={isSubmitting}></lightning-button>
+                                    </div>
+                                    <template if:true={declaration.Id}>
+                                        <div class="status-badge">Current Status: {declaration.Status__c}</div>
+                                    </template>
+                                </div>
+                            </template>
+                        </div>
+                    </div>
+
+                </div>
+            </template>
+        </template>
+    </div>
+</template>

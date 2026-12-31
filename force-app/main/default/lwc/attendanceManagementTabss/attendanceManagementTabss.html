@@ -1,0 +1,15 @@
+<template>
+    <div class="attendance-management-container">
+        <lightning-tabset variant="scoped" active-tab-value={activeTab} onselect={handleTabChange}>
+
+            <lightning-tab label="Attendance Sheets" value="attendanceSheets" icon-name="standard:file">
+                <c-admin-attendance-view></c-admin-attendance-view>
+            </lightning-tab>
+
+            <lightning-tab label="Monthly Attendance & Leave Report" value="monthlyReport" icon-name="standard:report">
+                <c-attendance-report-monthly></c-attendance-report-monthly>
+            </lightning-tab>
+
+        </lightning-tabset>
+    </div>
+</template>

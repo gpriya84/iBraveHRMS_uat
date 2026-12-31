@@ -1,0 +1,76 @@
+<template>
+    <div class="slds-card slds-p-around_medium">
+        <div class="slds-grid slds-grid_align-spread slds-m-bottom_medium">
+            <div>
+                <h1 class="slds-text-heading_large">Payroll Management</h1>
+                <p class="slds-text-color_weak">Manage employee earnings, deductions, and structural CTC.</p>
+            </div>
+            <lightning-button label="New Payroll Period" icon-name="utility:add" variant="neutral"></lightning-button>
+        </div>
+
+        <div class="slds-grid slds-gutters slds-m-bottom_large slds-grid_vertical-align-end">
+            <div class="slds-col slds-size_1-of-3">
+                <lightning-combobox
+                    name="period"
+                    label="Select Payroll Period"
+                    placeholder="Select a period"
+                    options={periodOptions}
+                    value={selectedPeriodId}
+                    onchange={handlePeriodChange}
+                ></lightning-combobox>
+            </div>
+            <div class="slds-col">
+                <lightning-button 
+                    label="Run Payroll" 
+                    icon-name="utility:play" 
+                    variant="brand" 
+                    onclick={handleRunPayroll}
+                    disabled={isRunDisabled}
+                    loading={isProcessing}
+                ></lightning-button>
+            </div>
+        </div>
+
+        <!-- Dashboard Table -->
+        <template if:true={dashboardData}>
+            <div class="slds-scrollable_x">
+                <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-no-row-hover">
+                    <thead>
+                        <tr class="slds-line-height_reset">
+                            <th scope="col"><div class="slds-truncate" title="Gender">Gender</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Name">Name</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Location">Location</div></th>
+                            <th scope="col"><div class="slds-truncate" title="PAN">PAN</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Bank Account">Bank Account</div></th>
+                            <th scope="col"><div class="slds-truncate" title="IFSC">IFSC</div></th>
+                            <th scope="col"><div class="slds-truncate" title="ESIC">ESIC</div></th>
+                            <th scope="col"><div class="slds-truncate" title="PF">PF</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Age">Age</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Emp ID">Emp ID</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Status">Status</div></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template for:each={dashboardData} for:item="row">
+                            <tr key={row.ps.Id} class="slds-hint-parent">
+                                <td>{row.gender}</td>
+                                <td><strong>{row.ps.Employee__r.Name}</strong></td>
+                                <td>{row.location}</td>
+                                <td>{row.pan}</td>
+                                <td>{row.bankAccount}</td>
+                                <td>{row.ifsc}</td>
+                                <td>{row.esicNo}</td>
+                                <td>{row.pfNo}</td>
+                                <td>{row.age}</td>
+                                <td>{row.empId}</td>
+                                <td>
+                                    <span class={row.statusClass}>{row.payrollStatus}</span>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </template>
+    </div>
+</template>

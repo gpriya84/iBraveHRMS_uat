@@ -333,27 +333,26 @@ public static List<Map<String, Object>> getAllUsersMonthlySummary() {
 }
     
     
-     @AuraEnabled(cacheable=true)
+    @AuraEnabled(cacheable=true)
     public static Boolean shouldShowCheckInPopup() {
+        // Use local hour to avoid GMT confusion at midnight
+        Integer localHour = Datetime.now().hour();
 
-        // Current time
-        Time nowTime = System.now().time();
-
-        // ❌ After 12:00 PM → no popup
-        if (nowTime >= Time.newInstance(12, 0, 0, 0)) {
+        // ❌ After 12:00 PM (Local) → no popup
+        if (localHour >= 12) {
             return false;
         }
 
-        // Check if user has checked in today
+        // Check if user has checked in today (Local Date)
         Integer checkInCount = [
             SELECT COUNT()
             FROM Employee_Attendance__c
             WHERE Employee_Name__c = :UserInfo.getUserId()
-            AND 	Date__c = :Date.today()
+            AND Date__c = :Date.today()
             AND Check_In_Time__c != NULL
         ];
 
-        // ✅ Show popup only if NOT checked in
+        // ✅ Show popup only if NOT checked in today
         return checkInCount == 0;
     }
 @AuraEnabled(cacheable=false)

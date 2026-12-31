@@ -1,0 +1,210 @@
+:host {
+    --card-bg: rgba(255, 255, 255, 0.9);
+    --header-gradient: linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%);
+    --sticky-bg: #f8fafc;
+    --border-color: #e2e8f0;
+    --success-bg: #10b981;
+    --error-bg: #ef4444;
+}
+
+.payroll-card {
+    background: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+    overflow: visible;
+}
+
+/* Custom Table Wrapper */
+.table-wrapper {
+    position: relative;
+    overflow-x: auto;
+    border-radius: 8px;
+    border: 1px solid var(--border-color);
+}
+
+.custom-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.875rem;
+}
+
+/* Header Styling */
+.custom-table thead th {
+    background: var(--header-gradient);
+    color: white;
+    padding: 12px 16px;
+    text-align: left;
+    font-weight: 600;
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
+
+/* Sticky First Column */
+.sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 5;
+    background: var(--sticky-bg);
+    border-right: 2px solid var(--border-color);
+}
+
+.custom-table thead th.sticky-col {
+    z-index: 15;
+    background: #1e3a8a; /* Solid color for header overlap */
+}
+
+/* Body Styling */
+.custom-table tbody td {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border-color);
+    white-space: nowrap;
+}
+
+.custom-table tbody tr:hover {
+    background: rgba(59, 130, 246, 0.05);
+    transition: background 0.2s ease;
+}
+
+.custom-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+/* Highlight Columns */
+.col-std {
+    background: rgba(59, 130, 246, 0.05); /* Light Blue for Standard */
+    font-weight: 500;
+}
+
+.col-act {
+    background: rgba(16, 185, 129, 0.05); /* Light Emerald for Actual */
+    font-weight: 500;
+}
+
+.col-ctc {
+    background: rgba(239, 68, 68, 0.1);
+    color: #b91c1c;
+    font-weight: 700;
+    border-left: 2px solid #ef4444 !important;
+}
+
+.col-net {
+    background: rgba(16, 185, 129, 0.1);
+    color: #065f46;
+    font-weight: 700;
+    border-left: 2px solid #10b981 !important;
+}
+
+/* Header Specifics for dual columns */
+.custom-table thead th.col-std {
+    background: #2563eb;
+}
+
+.custom-table thead th.col-act {
+    background: #059669;
+}
+
+.font-bold {
+    font-weight: 800 !important;
+}
+
+/* Scrollbar Customization */
+.table-wrapper::-webkit-scrollbar {
+    height: 10px;
+}
+
+.table-wrapper::-webkit-scrollbar-track {
+    background: #f1f1f1;
+}
+
+.table-wrapper::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 4px;
+}
+
+.table-wrapper::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+}
+
+/* Modal Enhancements */
+.modal-header {
+    background: var(--header-gradient);
+    color: white;
+    padding: 1.5rem;
+    border-radius: 12px 12px 0 0;
+}
+
+/* Filter & Pagination Toolbar */
+.filter-toolbar {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+.search-input {
+    min-width: 260px;
+}
+
+.status-filter {
+    min-width: 140px;
+}
+
+.page-size-select {
+    width: 110px;
+}
+
+.bottom-pagination-bar {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+}
+
+.action-buttons-cell {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    justify-content: center;
+}
+
+/* Sticky Last Column */
+.sticky-col-right {
+    position: sticky;
+    right: 0;
+    z-index: 5;
+    background: var(--sticky-bg);
+    border-left: 2px solid var(--border-color);
+    min-width: 80px;
+    text-align: center;
+}
+
+.custom-table thead th.sticky-col-right {
+    z-index: 15;
+    background: #1e3a8a; /* Match header gradient start */
+    text-align: center;
+}
+
+.font-semibold {
+    font-weight: 600;
+}
+
+.text-dark {
+    color: #1e293b;
+}
+
+.text-success {
+    color: #10b981;
+}
+
+.text-warning {
+    color: #d97706;
+}
+
+.text-primary {
+    color: #2563eb;
+}
+
+.text-xs {
+    font-size: 0.75rem;
+}

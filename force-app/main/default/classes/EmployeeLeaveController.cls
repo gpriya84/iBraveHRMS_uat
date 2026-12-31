@@ -33,7 +33,8 @@ public without sharing class EmployeeLeaveController {
                        Is_Eligible__c,
                        Eligibility_Reason__c,
                        Lifetime_Usage_Count__c,
-                       Eligible_From_Date__c
+                       Eligible_From_Date__c,
+                       Expiry_Date__c
                 FROM Employee_Leave_Balance__c
                 WHERE Employee__c = :employeeId
                 AND Year__c = :year

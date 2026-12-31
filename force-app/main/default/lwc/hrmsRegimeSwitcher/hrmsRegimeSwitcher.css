@@ -1,0 +1,396 @@
+.cleartax-container {
+    max-width: 1200px;
+    margin: 0 auto;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    color: #1e293b;
+}
+
+/* Header Card */
+.header-card {
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+    color: #ffffff;
+    border-radius: 12px;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.18);
+}
+
+.calc-icon-badge {
+    font-size: 2rem;
+    background: rgba(255, 255, 255, 0.15);
+    padding: 0.6rem 0.8rem;
+    border-radius: 10px;
+    display: inline-block;
+}
+
+.header-title {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: #ffffff;
+    margin: 0;
+}
+
+.header-subtitle {
+    font-size: 0.9rem;
+    color: #cbd5e1;
+    margin-top: 0.25rem;
+}
+
+/* Status Pills */
+.status-pill {
+    display: inline-block;
+    padding: 0.4rem 0.9rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.status-locked {
+    background-color: #ef4444;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(239, 68, 68, 0.3);
+}
+
+.status-open {
+    background-color: #10b981;
+    color: #ffffff;
+    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);
+}
+
+/* Lock & Info Banners */
+.lock-banner {
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+}
+
+.lock-banner-locked {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    color: #fee2e2;
+}
+
+.lock-banner-open {
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    color: #f1f5f9;
+}
+
+.banner-text {
+    margin: 0;
+    line-height: 1.4;
+}
+
+/* Common Card Styles */
+.interactive-input-card,
+.cleartax-table-card,
+.regime-selection-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+    overflow: hidden;
+}
+
+.card-inner-header {
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.section-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+}
+
+.section-desc {
+    font-size: 0.825rem;
+    color: #64748b;
+    margin-top: 0.2rem;
+    margin-bottom: 0;
+}
+
+/* Input Grid */
+.input-grid-bg {
+    background-color: #fafbfc;
+}
+
+/* ClearTax Comparison Table */
+.table-responsive {
+    overflow-x: auto;
+}
+
+.cleartax-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+}
+
+.cleartax-table th {
+    background: #0f172a;
+    color: #ffffff;
+    font-weight: 700;
+    padding: 0.85rem 1.25rem;
+    text-align: left;
+    font-size: 0.85rem;
+    letter-spacing: 0.3px;
+}
+
+.col-particulars {
+    width: 46%;
+}
+
+.col-old {
+    width: 27%;
+    text-align: right !important;
+    background: #1e293b !important;
+}
+
+.col-new {
+    width: 27%;
+    text-align: right !important;
+    background: #0369a1 !important;
+}
+
+.cleartax-table td {
+    padding: 0.65rem 1.25rem;
+    border-bottom: 1px solid #f1f5f9;
+    color: #334155;
+}
+
+.td-lbl {
+    font-weight: 500;
+}
+
+.td-num {
+    text-align: right;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 0.925rem;
+}
+
+.row-sub td {
+    color: #64748b;
+    background-color: #ffffff;
+}
+
+.td-indent {
+    padding-left: 2.25rem !important;
+    color: #475569;
+    font-size: 0.85rem;
+}
+
+.text-deduction {
+    color: #059669 !important;
+}
+
+.text-nil {
+    color: #94a3b8 !important;
+    font-style: italic;
+}
+
+.row-highlight td {
+    background-color: #f8fafc;
+    border-top: 1px solid #e2e8f0;
+    border-bottom: 1px solid #e2e8f0;
+    color: #0f172a;
+}
+
+.td-section-head {
+    background-color: #f1f5f9;
+    font-weight: 700;
+    color: #1e3a8a;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 0.6rem 1.25rem !important;
+}
+
+.row-taxable td {
+    background-color: #fef3c7;
+    border-top: 2px solid #f59e0b;
+    border-bottom: 2px solid #f59e0b;
+    color: #78350f;
+    font-size: 0.95rem;
+}
+
+.row-final-tax td {
+    background-color: #f0fdf4;
+    border-top: 2px solid #10b981;
+    border-bottom: 1px solid #d1fae5;
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.row-monthly-tds td {
+    background-color: #f8fafc;
+    border-bottom: 2px solid #cbd5e1;
+    font-size: 0.95rem;
+    color: #0f172a;
+}
+
+.td-tds {
+    color: #2563eb;
+    font-weight: 700;
+}
+
+.tax-badge {
+    display: inline-block;
+    padding: 0.25rem 0.6rem;
+    border-radius: 6px;
+    font-size: 1rem;
+}
+
+.tax-badge-winner {
+    background-color: #d1fae5;
+    color: #065f46;
+    border: 1px solid #34d399;
+    font-weight: 800;
+}
+
+/* ClearTax Recommendation Banner */
+.recommendation-banner {
+    background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%);
+    border: 2px solid #10b981;
+    border-radius: 10px;
+    box-shadow: 0 4px 12px rgba(16, 185, 129, 0.12);
+}
+
+.rec-icon {
+    font-size: 2rem;
+    display: inline-block;
+}
+
+.rec-heading {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #065f46;
+    margin: 0 0 0.25rem 0;
+}
+
+.rec-summary {
+    font-size: 0.925rem;
+    color: #047857;
+    margin: 0;
+    line-height: 1.5;
+}
+
+/* Choice Cards */
+.regime-choice-card {
+    border: 2px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 1.25rem;
+    background: #ffffff;
+    cursor: pointer;
+    transition: all 0.2s ease-in-out;
+    height: 100%;
+    position: relative;
+}
+
+.regime-choice-card:hover {
+    border-color: #3b82f6;
+    box-shadow: 0 4px 12px rgba(59, 130, 246, 0.1);
+}
+
+.choice-selected {
+    border-color: #2563eb !important;
+    background: #f0f7ff !important;
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.18) !important;
+}
+
+.choice-recommended {
+    border-color: #10b981;
+}
+
+.choice-disabled {
+    cursor: not-allowed !important;
+    opacity: 0.75;
+}
+
+.choice-title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+}
+
+.choice-desc {
+    font-size: 0.85rem;
+    color: #64748b;
+    margin-top: 0.4rem;
+    min-height: 38px;
+}
+
+.choice-tax-info {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px dashed #cbd5e1;
+    font-size: 0.9rem;
+    color: #1e293b;
+}
+
+.tds-amount {
+    color: #2563eb;
+    font-size: 1rem;
+}
+
+.recommended-badge {
+    background: #10b981;
+    color: #ffffff;
+    font-size: 0.7rem;
+    font-weight: 800;
+    padding: 0.25rem 0.55rem;
+    border-radius: 9999px;
+    letter-spacing: 0.5px;
+}
+
+.choice-radio {
+    display: flex;
+    align-items: center;
+    font-weight: 600;
+    font-size: 0.9rem;
+    color: #1e293b;
+}
+
+/* Confirmation Box */
+.confirmation-box {
+    background-color: #fffbeb;
+    border: 1px solid #fde68a;
+    border-radius: 8px;
+}
+
+/* Locked Certificate */
+.locked-certificate {
+    background-color: #f1f5f9;
+    border: 1px solid #cbd5e1;
+    border-left: 5px solid #2563eb;
+    border-radius: 8px;
+}
+
+.cert-icon {
+    font-size: 2.2rem;
+}
+
+.cert-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+}
+
+.cert-detail {
+    font-size: 0.9rem;
+    color: #334155;
+    margin: 0.25rem 0 0.15rem 0;
+}
+
+.cert-meta {
+    font-size: 0.8rem;
+    color: #64748b;
+    margin: 0;
+}
+
+.spinner-holder {
+    min-height: 120px;
+    position: relative;
+}

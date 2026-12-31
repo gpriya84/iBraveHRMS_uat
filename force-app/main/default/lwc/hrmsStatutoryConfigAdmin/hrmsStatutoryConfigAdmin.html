@@ -1,0 +1,1049 @@
+<template>
+    <div class="slds-card slds-p-around_medium statutory-hub-card">
+        
+        <!-- Header Toolbar -->
+        <div class="slds-grid slds-grid_vertical-align-center slds-grid_align-spread slds-m-bottom_medium border-bottom pb-3">
+            <div class="slds-col">
+                <div class="slds-media slds-media_center">
+                    <div class="slds-media__figure">
+                        <lightning-icon icon-name="standard:custom_notification" size="medium"></lightning-icon>
+                    </div>
+                    <div class="slds-media__body">
+                        <h2 class="slds-text-heading_medium slds-m-bottom_none font-bold text-primary">
+                            Statutory & Tax Configuration Hub
+                        </h2>
+                        <p class="slds-text-body_small slds-text-color_weak">
+                            Configure EPFO, ESIC, CBDT Income Tax Slabs, and State Professional Tax rules without code or Setup access.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="slds-col slds-no-flex slds-grid slds-grid_vertical-align-center slds-gutters_x-small">
+                <div class="slds-col">
+                    <lightning-combobox
+                        name="fySelect"
+                        label="Financial Year"
+                        variant="label-hidden"
+                        value={selectedYear}
+                        options={yearOptions}
+                        onchange={handleYearChange}
+                        class="fy-combobox">
+                    </lightning-combobox>
+                </div>
+                <div class="slds-col">
+                    <lightning-button-icon
+                        icon-name="utility:add"
+                        variant="border-filled"
+                        alternative-text="Add New Financial Year"
+                        title="Add New Financial Year"
+                        onclick={handleOpenAddYearModal}>
+                    </lightning-button-icon>
+                </div>
+                <div class="slds-col">
+                    <lightning-button 
+                        label="Reset to Govt Standards" 
+                        icon-name="utility:refresh" 
+                        variant="neutral" 
+                        onclick={handleResetStandards}
+                        disabled={isLoading}>
+                    </lightning-button>
+                </div>
+                <div class="slds-col">
+                    <lightning-button 
+                        label="Save & Activate Rules" 
+                        icon-name="utility:save" 
+                        variant="brand" 
+                        onclick={handleSave}
+                        disabled={isLoading}>
+                    </lightning-button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Status & Audit Banner -->
+        <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-p-horizontal_small slds-p-vertical_x-small slds-m-bottom_medium slds-box slds-box_x-small bg-subtle">
+            <div class="slds-grid slds-grid_vertical-align-center slds-gutters_small">
+                <div class="slds-col">
+                    <span class={statusBadgeClass}>{statusBadgeLabel}</span>
+                </div>
+                <div class="slds-col">
+                    <span class="slds-text-body_small slds-text-color_weak">
+                        Data Source: <strong class="text-dark">{dataSourceLabel}</strong>
+                    </span>
+                </div>
+            </div>
+            
+            <div class="slds-grid slds-grid_vertical-align-center slds-gutters_medium">
+                <div class="slds-col">
+                    <lightning-input 
+                        type="toggle" 
+                        label="Active in Live Payroll" 
+                        variant="label-inline"
+                        checked={setting.Is_Active__c} 
+                        data-field="Is_Active__c"
+                        onchange={handleFieldChange}
+                        message-toggle-active="Active" 
+                        message-toggle-inactive="Inactive">
+                    </lightning-input>
+                </div>
+                <div class="slds-col slds-text-body_small slds-text-color_weak">
+                    Last Saved: <strong class="text-dark">{lastModifiedDisplay}</strong>
+                </div>
+            </div>
+        </div>
+
+        <template if:true={isLoading}>
+            <div class="spinner-container">
+                <lightning-spinner alternative-text="Loading configuration..." size="medium"></lightning-spinner>
+            </div>
+        </template>
+
+        <!-- Main Tabset -->
+        <lightning-tabset selected-tab-value="epf">
+            
+            <!-- TAB 1: EPF & EPS -->
+            <lightning-tab label="1. Employees' Provident Fund (EPF & EPS)" value="epf" icon-name="utility:money">
+                <div class="slds-p-around_small">
+                    <div class="slds-grid slds-gutters slds-wrap">
+                        
+                        <!-- Configuration Form Column -->
+                        <div class="slds-col slds-size_1-of-1 slds-large-size_8-of-12">
+                            <div class="slds-box slds-m-bottom_medium">
+                                <h3 class="slds-text-heading_small slds-m-bottom_small text-primary font-semibold">
+                                    Wage Ceilings & Contribution Rates
+                                </h3>
+                                
+                                <div class="slds-grid slds-gutters slds-wrap">
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="currency" 
+                                            step="0.01"
+                                            label="Statutory PF Wage Ceiling (₹)" 
+                                            value={setting.PF_Wage_Ceiling__c}
+                                            data-field="PF_Wage_Ceiling__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Standard government ceiling (traditionally ₹15,000).</p>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="percent-fixed" 
+                                            step="0.01"
+                                            label="Employee Contribution Rate (%)" 
+                                            value={setting.PF_Employee_Rate__c}
+                                            data-field="PF_Employee_Rate__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Standard statutory rate is 12.00%.</p>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="currency" 
+                                            step="0.01"
+                                            label="Revised PF Ceiling (₹) [Mid-Year Update]" 
+                                            value={setting.Revised_PF_Ceiling__c}
+                                            data-field="Revised_PF_Ceiling__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Enter if EPFO revises ceiling (e.g. ₹25,000).</p>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="date" 
+                                            label="Ceiling Revision Effective Date" 
+                                            value={setting.Effective_From_Date__c}
+                                            data-field="Effective_From_Date__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Enables automatic mid-month pro-ration (e.g. 17-Sep-2026).</p>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="percent-fixed" 
+                                            step="0.01"
+                                            label="Employer EPF (%)" 
+                                            value={setting.PF_Employer_EPF_Rate__c}
+                                            data-field="PF_Employer_EPF_Rate__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Standard: 3.67%</p>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="percent-fixed" 
+                                            step="0.01"
+                                            label="Employer EPS (%)" 
+                                            value={setting.PF_Employer_EPS_Rate__c}
+                                            data-field="PF_Employer_EPS_Rate__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Pension: 8.33%</p>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="percent-fixed" 
+                                            step="0.01"
+                                            label="PF Admin Rate (%)" 
+                                            value={setting.PF_Admin_Rate__c}
+                                            data-field="PF_Admin_Rate__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Standard: 0.50%</p>
+                                    </div>
+
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="percent-fixed" 
+                                            step="0.01"
+                                            label="EDLI Rate (%)" 
+                                            value={setting.PF_DLI_Rate__c}
+                                            data-field="PF_DLI_Rate__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Insurance: 0.50%</p>
+                                    </div>
+                                </div>
+
+                                <!-- Mid-Year PF Contribution Rate Revision (Govt Amendment) -->
+                                <div class="slds-box slds-m-top_small bg-subtle">
+                                    <div class="slds-grid slds-grid_vertical-align-center slds-m-bottom_x-small">
+                                        <lightning-icon icon-name="utility:change_record_type" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                                        <h4 class="text-primary font-semibold slds-text-body_regular">
+                                            Mid-Year PF Contribution Rate Revision (Govt Amendment)
+                                        </h4>
+                                    </div>
+                                    <p class="field-hint slds-m-bottom_small">
+                                        Leave blank if statutory contribution rates remain standard throughout the Financial Year. Populate if the Ministry / EPFO notifies revised rates effective mid-year.
+                                    </p>
+
+                                    <div class="slds-grid slds-gutters slds-wrap">
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01"
+                                                label="Revised Employee PF Rate (%)" 
+                                                value={setting.Revised_PF_Employee_Rate__c}
+                                                data-field="Revised_PF_Employee_Rate__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">e.g. 12.50% or 11.50% if amended mid-year.</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="date" 
+                                                label="PF Rate Revision Effective Date" 
+                                                value={setting.PF_Rate_Revision_Effective_Date__c}
+                                                data-field="PF_Rate_Revision_Effective_Date__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Effective date for revised PF percentage rates.</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01"
+                                                label="Revised Employer EPF (%)" 
+                                                value={setting.Revised_PF_Employer_EPF_Rate__c}
+                                                data-field="Revised_PF_Employer_EPF_Rate__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Amended EPF share.</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01"
+                                                label="Revised Employer EPS (%)" 
+                                                value={setting.Revised_PF_Employer_EPS_Rate__c}
+                                                data-field="Revised_PF_Employer_EPS_Rate__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Amended EPS pension share.</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01"
+                                                label="Revised PF Admin Rate (%)" 
+                                                value={setting.Revised_PF_Admin_Rate__c}
+                                                data-field="Revised_PF_Admin_Rate__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Amended Admin charge.</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01"
+                                                label="Revised EDLI Rate (%)" 
+                                                value={setting.Revised_PF_DLI_Rate__c}
+                                                data-field="Revised_PF_DLI_Rate__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Amended EDLI rate.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Live Calculator / Preview Card -->
+                        <div class="slds-col slds-size_1-of-1 slds-large-size_4-of-12">
+                            <div class="slds-box preview-card">
+                                <h4 class="font-bold text-primary slds-m-bottom_x-small">💡 Live Calculation Preview</h4>
+                                <p class="slds-text-body_small slds-m-bottom_small">
+                                    How this configuration calculates monthly deductions for an employee earning ≥ ceiling:
+                                </p>
+                                
+                                <!-- Standard Statutory Ceiling Preview -->
+                                <div class="slds-m-bottom_small">
+                                    <div class="slds-badge slds-theme_default slds-m-bottom_x-small font-semibold">
+                                        Standard Ceiling: ₹{setting.PF_Wage_Ceiling__c}
+                                    </div>
+                                    <div class="preview-item">
+                                        <span>Employee PF ({setting.PF_Employee_Rate__c}%):</span>
+                                        <strong>₹ {liveEmployeePf}</strong>
+                                    </div>
+                                    <div class="preview-item">
+                                        <span>Employer EPF Share ({setting.PF_Employer_EPF_Rate__c}%):</span>
+                                        <strong>₹ {liveEmployerEpf}</strong>
+                                    </div>
+                                    <div class="preview-item">
+                                        <span>Employer EPS Pension ({setting.PF_Employer_EPS_Rate__c}%):</span>
+                                        <strong>₹ {liveEmployerEps}</strong>
+                                    </div>
+                                    <div class="preview-divider"></div>
+                                    <div class="preview-item font-bold">
+                                        <span>Total Monthly EPF Credit:</span>
+                                        <span class="text-success">₹ {liveTotalPf}</span>
+                                    </div>
+                                </div>
+
+                                <!-- Revised Ceiling & Rates Preview (Rendered when Revised PF Ceiling or Rates are present) -->
+                                <template if:true={hasRevisedCeilingOrRates}>
+                                    <div class="slds-m-top_small slds-p-top_small border-top">
+                                        <div class="slds-badge slds-theme_inverse slds-m-bottom_x-small font-semibold">
+                                            Revised Ceiling: ₹{effectiveRevisedPfCeiling}
+                                        </div>
+                                        <template if:true={effectivePfRevisionDateDisplay}>
+                                            <p class="field-hint slds-m-bottom_x-small">
+                                                📅 Effective Date: <strong>{effectivePfRevisionDateDisplay}</strong>
+                                            </p>
+                                        </template>
+                                        <div class="preview-item">
+                                            <span>Employee PF ({effectiveRevisedPfEmpRate}%):</span>
+                                            <strong>₹ {liveRevisedEmployeePf}</strong>
+                                        </div>
+                                        <div class="preview-item">
+                                            <span>Employer EPF Share ({effectiveRevisedPfEmprEpfRate}%):</span>
+                                            <strong>₹ {liveRevisedEmployerEpf}</strong>
+                                        </div>
+                                        <div class="preview-item">
+                                            <span>Employer EPS Pension ({effectiveRevisedPfEmprEpsRate}%):</span>
+                                            <strong>₹ {liveRevisedEmployerEps}</strong>
+                                        </div>
+                                        <div class="preview-divider"></div>
+                                        <div class="preview-item font-bold">
+                                            <span>Revised Monthly EPF Credit:</span>
+                                            <span class="text-success">₹ {liveRevisedTotalPf}</span>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+            </lightning-tab>
+
+            <!-- TAB 2: ESIC -->
+            <lightning-tab label="2. Employees' State Insurance (ESIC)" value="esi" icon-name="utility:shield">
+                <div class="slds-p-around_small">
+                    <div class="slds-grid slds-gutters slds-wrap">
+                        <div class="slds-col slds-size_1-of-1 slds-large-size_8-of-12">
+                            <div class="slds-box slds-m-bottom_medium">
+                                <h3 class="slds-text-heading_small slds-m-bottom_small text-primary font-semibold">
+                                    ESIC Thresholds & Contribution Rates
+                                </h3>
+                                <div class="slds-grid slds-gutters slds-wrap">
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="currency" 
+                                            step="0.01"
+                                            label="ESIC Gross Wage Ceiling (₹)" 
+                                            value={setting.ESIC_Wage_Ceiling__c}
+                                            data-field="ESIC_Wage_Ceiling__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Statutory threshold is ₹21,000.00.</p>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="percent-fixed" 
+                                            step="0.01"
+                                            label="Employee Deduction Rate (%)" 
+                                            value={setting.ESIC_Employee_Rate__c}
+                                            data-field="ESIC_Employee_Rate__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Standard: 0.75% of Gross.</p>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-m-bottom_small">
+                                        <lightning-input 
+                                            type="number" 
+                                            formatter="percent-fixed" 
+                                            step="0.01"
+                                            label="Employer Contribution Rate (%)" 
+                                            value={setting.ESIC_Employer_Rate__c}
+                                            data-field="ESIC_Employer_Rate__c"
+                                            onchange={handleFieldChange}>
+                                        </lightning-input>
+                                        <p class="field-hint">Standard: 3.25% of Gross.</p>
+                                    </div>
+                                </div>
+
+                                <!-- Mid-Year ESIC Threshold & Rate Revision (Govt Amendment) -->
+                                <div class="slds-box slds-m-top_small bg-subtle">
+                                    <div class="slds-grid slds-grid_vertical-align-center slds-m-bottom_x-small">
+                                        <lightning-icon icon-name="utility:change_record_type" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                                        <h4 class="text-primary font-semibold slds-text-body_regular">
+                                            Mid-Year ESIC Threshold & Rate Revision (Govt Amendment)
+                                        </h4>
+                                    </div>
+                                    <p class="field-hint slds-m-bottom_small">
+                                        Configure if the ESIC Corporation revises coverage threshold (e.g. ₹21,000 to ₹25,000) or alters contribution percentages mid-year.
+                                    </p>
+
+                                    <div class="slds-grid slds-gutters slds-wrap">
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="currency" 
+                                                step="0.01"
+                                                label="Revised ESIC Wage Ceiling (₹)" 
+                                                value={setting.Revised_ESIC_Wage_Ceiling__c}
+                                                data-field="Revised_ESIC_Wage_Ceiling__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">e.g. ₹25,000 if ceiling raised.</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="date" 
+                                                label="ESIC Revision Effective Date" 
+                                                value={setting.ESIC_Revision_Effective_Date__c}
+                                                data-field="ESIC_Revision_Effective_Date__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Enables mid-month / mid-year ESIC pro-ration.</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01"
+                                                label="Revised Employee Rate (%)" 
+                                                value={setting.Revised_ESIC_Employee_Rate__c}
+                                                data-field="Revised_ESIC_Employee_Rate__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Amended employee rate (e.g. 1.00%).</p>
+                                        </div>
+
+                                        <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01"
+                                                label="Revised Employer Rate (%)" 
+                                                value={setting.Revised_ESIC_Employer_Rate__c}
+                                                data-field="Revised_ESIC_Employer_Rate__c"
+                                                onchange={handleFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Amended employer rate (e.g. 4.00%).</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="slds-col slds-size_1-of-1 slds-large-size_4-of-12">
+                            <div class="slds-box preview-card">
+                                <h4 class="font-bold text-primary slds-m-bottom_x-small">💡 ESIC Compliance Rule</h4>
+                                <ul class="slds-list_dotted slds-text-body_small">
+                                    <li>Gross &le; ₹{setting.ESIC_Wage_Ceiling__c}: Covered under ESIC.</li>
+                                    <li>Gross &gt; ₹{setting.ESIC_Wage_Ceiling__c}: Completely Exempt (₹0 deduction).</li>
+                                </ul>
+                                <div class="slds-m-top_small p-2 bg-subtle rounded">
+                                    <div class="slds-text-title_bold slds-m-bottom_xx-small">Standard Period Deduction:</div>
+                                    <span class="slds-text-body_small">Sample on ₹18,000 Gross:</span><br/>
+                                    <strong>Emp ({setting.ESIC_Employee_Rate__c}%): ₹{liveSampleEsicEmp} | Empr ({setting.ESIC_Employer_Rate__c}%): ₹{liveSampleEsicEmpr}</strong>
+                                </div>
+
+                                <template if:true={hasRevisedEsic}>
+                                    <div class="slds-m-top_small slds-p-top_small border-top">
+                                        <div class="slds-badge slds-theme_inverse slds-m-bottom_x-small font-semibold">
+                                            Revised Threshold: ₹{effectiveRevisedEsicCeiling}
+                                        </div>
+                                        <template if:true={setting.ESIC_Revision_Effective_Date__c}>
+                                            <p class="field-hint slds-m-bottom_x-small">
+                                                📅 Effective Date: <strong>{setting.ESIC_Revision_Effective_Date__c}</strong>
+                                            </p>
+                                        </template>
+                                        <div class="p-2 bg-subtle rounded">
+                                            <div class="slds-text-title_bold slds-m-bottom_xx-small">Revised Period Deduction:</div>
+                                            <span class="slds-text-body_small">Sample on ₹18,000 Gross:</span><br/>
+                                            <strong>Emp ({effectiveRevisedEsicEmpRate}%): ₹{liveSampleRevisedEsicEmp} | Empr ({effectiveRevisedEsicEmprRate}%): ₹{liveSampleRevisedEsicEmpr}</strong>
+                                        </div>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </lightning-tab>
+
+            <!-- TAB 3: UNION BUDGET TAX YEAR (CBDT) -->
+            <lightning-tab label="3. Union Budget & Tax Parameters" value="budget" icon-name="utility:file">
+                <div class="slds-p-around_small">
+                    <div class="slds-box slds-m-bottom_medium">
+                        
+                        <!-- 1. CBDT Standard Deductions & Regime Defaults -->
+                        <h3 class="slds-text-heading_small slds-m-bottom_small text-primary font-semibold">
+                            CBDT Section 115BAC & Old Regime Standard Allowances
+                        </h3>
+                        <div class="slds-grid slds-gutters slds-wrap">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Std Deduction (New Regime)" 
+                                    value={setting.Std_Deduction_New_Regime__c}
+                                    data-field="Std_Deduction_New_Regime__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Budget 2024 revised to ₹75,000.</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Std Deduction (Old Regime)" 
+                                    value={setting.Std_Deduction_Old_Regime__c}
+                                    data-field="Std_Deduction_Old_Regime__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Standard ₹50,000.</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="percent-fixed" 
+                                    step="0.01"
+                                    label="Health & Education Cess (%)" 
+                                    value={setting.Cess_Rate__c}
+                                    data-field="Cess_Rate__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Standard 4.00% on tax.</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <div class="slds-form-element slds-m-top_xx-small">
+                                    <lightning-input 
+                                        type="toggle" 
+                                        label="New Regime Default" 
+                                        checked={setting.New_Regime_Default__c}
+                                        data-field="New_Regime_Default__c"
+                                        onchange={handleFieldChange}
+                                        message-toggle-active="Active"
+                                        message-toggle-inactive="Inactive">
+                                    </lightning-input>
+                                    <p class="field-hint">Defaults new hires to Section 115BAC.</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 2. Section 87A Tax Rebates (New vs Old) -->
+                        <h4 class="slds-text-heading_small slds-m-top_medium slds-m-bottom_small text-primary font-semibold">
+                            Section 87A Tax Rebates (New vs Old Regime)
+                        </h4>
+                        <div class="slds-grid slds-gutters slds-wrap">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Sec 87A Rebate Income Limit (New)" 
+                                    value={setting.Rebate_87A_New_Income_Limit__c}
+                                    data-field="Rebate_87A_New_Income_Limit__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Zero tax threshold (e.g. ₹12,00,000).</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Sec 87A Rebate Amount (New)" 
+                                    value={setting.Rebate_87A_New_Amount__c}
+                                    data-field="Rebate_87A_New_Amount__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Max rebate under New Regime (₹60,000).</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Sec 87A Rebate Income Limit (Old)" 
+                                    value={setting.Rebate_87A_Old_Income_Limit__c}
+                                    data-field="Rebate_87A_Old_Income_Limit__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Zero tax threshold (e.g. ₹5,00,000).</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Sec 87A Rebate Amount (Old)" 
+                                    value={setting.Rebate_87A_Old_Amount__c}
+                                    data-field="Rebate_87A_Old_Amount__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Max rebate under Old Regime (₹12,500).</p>
+                            </div>
+                        </div>
+
+                        <!-- 3. Chapter VI-A Statutory Caps (Old Regime Deductions) -->
+                        <h4 class="slds-text-heading_small slds-m-top_medium slds-m-bottom_small text-primary font-semibold">
+                            Chapter VI-A Statutory Caps (Old Regime Deductions)
+                        </h4>
+                        <div class="slds-grid slds-gutters slds-wrap">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-large-size_1-of-5 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Max Section 80C Cap (₹)" 
+                                    value={setting.Max_80C__c}
+                                    data-field="Max_80C__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Standard ₹1,50,000.</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-large-size_1-of-5 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Max 80D Health Self (₹)" 
+                                    value={setting.Max_80D_Self__c}
+                                    data-field="Max_80D_Self__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Self & family ₹25,000.</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-large-size_1-of-5 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Max 80D Health Parents (₹)" 
+                                    value={setting.Max_80D_Parents__c}
+                                    data-field="Max_80D_Parents__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Parents cap ₹25,000.</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-large-size_1-of-5 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Max 24(b) Home Loan Int (₹)" 
+                                    value={setting.Max_24b_HomeLoan__c}
+                                    data-field="Max_24b_HomeLoan__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Max interest ₹2,00,000.</p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-large-size_1-of-5 slds-m-bottom_small">
+                                <lightning-input 
+                                    type="number" 
+                                    formatter="currency" 
+                                    label="Max NPS 80CCD(1B) (₹)" 
+                                    value={setting.Max_80CCD1B_NPS__c}
+                                    data-field="Max_80CCD1B_NPS__c"
+                                    onchange={handleFieldChange}>
+                                </lightning-input>
+                                <p class="field-hint">Additional NPS ₹50,000.</p>
+                            </div>
+                        </div>
+
+                        <!-- 4. Dynamic Budget Tax Parameters (Driven by Salesforce Field Set) -->
+                        <template if:true={hasDynamicFields}>
+                            <h4 class="slds-text-heading_small slds-m-top_medium slds-m-bottom_small text-primary font-semibold">
+                                ⚡ Additional Custom Tax Parameters (Configured via Field Set)
+                            </h4>
+                            <div class="slds-grid slds-gutters slds-wrap">
+                                <template for:each={dynamicTaxFields} for:item="f">
+                                    <div key={f.apiName} class="slds-col slds-size_1-of-1 slds-medium-size_1-of-3 slds-large-size_1-of-4 slds-m-bottom_small">
+                                        
+                                        <!-- Currency Field -->
+                                        <template if:true={f.isCurrency}>
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="currency" 
+                                                label={f.label} 
+                                                value={f.value} 
+                                                data-field={f.apiName} 
+                                                onchange={handleDynamicFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Custom field from Field Set.</p>
+                                        </template>
+
+                                        <!-- Percent Field -->
+                                        <template if:true={f.isPercent}>
+                                            <lightning-input 
+                                                type="number" 
+                                                formatter="percent-fixed" 
+                                                step="0.01" 
+                                                label={f.label} 
+                                                value={f.value} 
+                                                data-field={f.apiName} 
+                                                onchange={handleDynamicFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Custom field from Field Set.</p>
+                                        </template>
+
+                                        <!-- Checkbox / Toggle Field -->
+                                        <template if:true={f.isCheckbox}>
+                                            <div class="slds-form-element slds-m-top_xx-small">
+                                                <lightning-input 
+                                                    type="toggle" 
+                                                    label={f.label} 
+                                                    checked={f.value} 
+                                                    data-field={f.apiName} 
+                                                    onchange={handleDynamicFieldChange} 
+                                                    message-toggle-active="Active" 
+                                                    message-toggle-inactive="Inactive">
+                                                </lightning-input>
+                                                <p class="field-hint">Custom field from Field Set.</p>
+                                            </div>
+                                        </template>
+
+                                        <!-- Date Field -->
+                                        <template if:true={f.isDate}>
+                                            <lightning-input 
+                                                type="date" 
+                                                label={f.label} 
+                                                value={f.value} 
+                                                data-field={f.apiName} 
+                                                onchange={handleDynamicFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Custom field from Field Set.</p>
+                                        </template>
+
+                                        <!-- Number Field -->
+                                        <template if:true={f.isNumber}>
+                                            <lightning-input 
+                                                type="number" 
+                                                label={f.label} 
+                                                value={f.value} 
+                                                data-field={f.apiName} 
+                                                onchange={handleDynamicFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Custom field from Field Set.</p>
+                                        </template>
+
+                                        <!-- Text / Default Field -->
+                                        <template if:true={f.isText}>
+                                            <lightning-input 
+                                                type="text" 
+                                                label={f.label} 
+                                                value={f.value} 
+                                                data-field={f.apiName} 
+                                                onchange={handleDynamicFieldChange}>
+                                            </lightning-input>
+                                            <p class="field-hint">Custom field from Field Set.</p>
+                                        </template>
+
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </lightning-tab>
+
+            <!-- TAB 4: TAX SLABS (NEW & OLD REGIMES) -->
+            <lightning-tab label="4. Income Tax Slabs (Section 115BAC & Old)" value="slabs" icon-name="utility:table">
+                <div class="slds-p-around_small">
+                    <lightning-tabset selected-tab-value="newSlabs">
+                        
+                        <!-- New Tax Regime Slabs -->
+                        <lightning-tab label="New Tax Regime Slabs (Default)" value="newSlabs">
+                            <div class="slds-grid slds-grid_align-spread slds-m-bottom_small slds-grid_vertical-align-center">
+                                <span class="font-bold text-dark">Section 115BAC Slabs for FY {selectedYear}</span>
+                                <lightning-button label="Add Slab Row" icon-name="utility:add" variant="neutral" onclick={handleAddSlabNew}></lightning-button>
+                            </div>
+                            <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_col-bordered">
+                                <thead>
+                                    <tr class="slds-line-height_reset bg-primary text-white">
+                                        <th style="width: 80px;">Seq</th>
+                                        <th>Income From (₹)</th>
+                                        <th>Income To (₹) [Blank = Above]</th>
+                                        <th style="width: 140px;">Tax Rate (%)</th>
+                                        <th style="width: 80px;">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={taxSlabsNew} for:item="s" for:index="index">
+                                        <tr key={s.tempId}>
+                                            <td>{s.Slab_Sequence__c}</td>
+                                            <td>
+                                                <lightning-input type="number" formatter="currency" value={s.Slab_From__c} data-index={index} data-regime="new" data-field="Slab_From__c" onchange={handleSlabChange} variant="label-hidden"></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" formatter="currency" value={s.Slab_To__c} data-index={index} data-regime="new" data-field="Slab_To__c" onchange={handleSlabChange} variant="label-hidden" placeholder="No Limit (Top Slab)"></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" step="0.01" value={s.Tax_Rate__c} data-index={index} data-regime="new" data-field="Tax_Rate__c" onchange={handleSlabChange} variant="label-hidden"></lightning-input>
+                                            </td>
+                                            <td class="slds-text-align_center">
+                                                <lightning-button-icon icon-name="utility:delete" variant="border-filled" data-index={index} data-regime="new" onclick={handleDeleteSlab} alternative-text="Delete Slab"></lightning-button-icon>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </lightning-tab>
+
+                        <!-- Old Tax Regime Slabs -->
+                        <lightning-tab label="Old Tax Regime Slabs" value="oldSlabs">
+                            <div class="slds-grid slds-grid_align-spread slds-m-bottom_small slds-grid_vertical-align-center">
+                                <span class="font-bold text-dark">Old Tax Slabs for FY {selectedYear}</span>
+                                <lightning-button label="Add Slab Row" icon-name="utility:add" variant="neutral" onclick={handleAddSlabOld}></lightning-button>
+                            </div>
+                            <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_col-bordered">
+                                <thead>
+                                    <tr class="slds-line-height_reset bg-primary text-white">
+                                        <th style="width: 80px;">Seq</th>
+                                        <th>Income From (₹)</th>
+                                        <th>Income To (₹) [Blank = Above]</th>
+                                        <th style="width: 140px;">Tax Rate (%)</th>
+                                        <th style="width: 80px;">Action</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={taxSlabsOld} for:item="s" for:index="index">
+                                        <tr key={s.tempId}>
+                                            <td>{s.Slab_Sequence__c}</td>
+                                            <td>
+                                                <lightning-input type="number" formatter="currency" value={s.Slab_From__c} data-index={index} data-regime="old" data-field="Slab_From__c" onchange={handleSlabChange} variant="label-hidden"></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" formatter="currency" value={s.Slab_To__c} data-index={index} data-regime="old" data-field="Slab_To__c" onchange={handleSlabChange} variant="label-hidden" placeholder="No Limit (Top Slab)"></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" step="0.01" value={s.Tax_Rate__c} data-index={index} data-regime="old" data-field="Tax_Rate__c" onchange={handleSlabChange} variant="label-hidden"></lightning-input>
+                                            </td>
+                                            <td class="slds-text-align_center">
+                                                <lightning-button-icon icon-name="utility:delete" variant="border-filled" data-index={index} data-regime="old" onclick={handleDeleteSlab} alternative-text="Delete Slab"></lightning-button-icon>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </lightning-tab>
+                    </lightning-tabset>
+                </div>
+            </lightning-tab>
+
+            <!-- TAB 5: PROFESSIONAL TAX (PT) -->
+            <lightning-tab label="5. State Professional Tax (PT)" value="pt" icon-name="utility:location">
+                <div class="slds-p-around_small">
+                    <!-- Informational Guidance Banner -->
+                    <div class="slds-box bg-subtle slds-m-bottom_small slds-p-around_small">
+                        <div class="slds-grid slds-grid_vertical-align-center">
+                            <lightning-icon icon-name="utility:info_alt" size="small" class="slds-m-right_small"></lightning-icon>
+                            <div>
+                                <h4 class="font-bold text-primary slds-text-body_regular">
+                                    Statutory Rule: Full Year vs Mid-Year (H2) Revisions
+                                </h4>
+                                <p class="slds-text-body_small text-dark">
+                                    PT slabs are configured on a <strong>Half-Yearly Gross basis</strong>. At the start of the year (April), slabs are created as <strong>Full Year</strong> and automatically apply to all 12 monthly payroll runs. 
+                                    If the State Government issues a mid-year amendment (effective Oct 1), click <strong>"+ Add H2 Mid-Year Revision"</strong> below to configure H2 slabs directly in the UI without touching backend objects.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Controls Toolbar: Filter Buttons + Add Buttons -->
+                    <div class="slds-grid slds-grid_align-spread slds-m-bottom_small slds-grid_vertical-align-center slds-wrap">
+                        <div class="slds-m-bottom_x-small slds-grid slds-grid_vertical-align-center">
+                            <span class="font-bold text-dark slds-m-right_small">State PT Slabs</span>
+                            <lightning-button-group>
+                                <lightning-button 
+                                    label={labelFilterAll} 
+                                    variant={filterAllVariant} 
+                                    onclick={handleFilterPtAll}>
+                                </lightning-button>
+                                <lightning-button 
+                                    label={labelFilterH1} 
+                                    variant={filterH1Variant} 
+                                    onclick={handleFilterPtH1}>
+                                </lightning-button>
+                                <lightning-button 
+                                    label={labelFilterH2} 
+                                    variant={filterH2Variant} 
+                                    onclick={handleFilterPtH2}>
+                                </lightning-button>
+                            </lightning-button-group>
+                        </div>
+                        <div class="slds-m-bottom_x-small">
+                            <lightning-button 
+                                label="+ Add H2 Mid-Year Revision" 
+                                icon-name="utility:copy" 
+                                variant="brand-outline" 
+                                class="slds-m-right_x-small" 
+                                onclick={handleAddH2Revision}
+                                title="Clones existing slabs to create an H2 revision set (Oct - Mar)">
+                            </lightning-button>
+                            <lightning-button 
+                                label="Add PT Slab" 
+                                icon-name="utility:add" 
+                                variant="neutral" 
+                                onclick={handleAddPtSlab}>
+                            </lightning-button>
+                        </div>
+                    </div>
+
+                    <!-- Empty state if filtering H2 and none exist -->
+                    <template if:true={isPtEmptyInFilter}>
+                        <div class="slds-box slds-text-align_center slds-p-around_large bg-subtle slds-m-bottom_medium">
+                            <p class="font-semibold text-dark slds-m-bottom_x-small">No H2 (Oct - Mar) Mid-Year Revision Slabs Configured</p>
+                            <p class="field-hint slds-m-bottom_small">Standard Full Year slabs are currently active for the entire financial year. Click below if you need to create mid-year revision slabs.</p>
+                            <lightning-button label="Create H2 Revision Slabs from Base Slabs" icon-name="utility:copy" variant="brand" onclick={handleAddH2Revision}></lightning-button>
+                        </div>
+                    </template>
+
+                    <template if:false={isPtEmptyInFilter}>
+                        <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_col-bordered">
+                            <thead>
+                                <tr class="slds-line-height_reset bg-primary text-white">
+                                    <th>State</th>
+                                    <th style="width: 170px;">Effective Period</th>
+                                    <th>Half-Yearly Gross From (₹)</th>
+                                    <th>Half-Yearly Gross To (₹)</th>
+                                    <th>Monthly Deduction (₹)</th>
+                                    <th>Half-Yearly Total (6 Mo) (₹)</th>
+                                    <th style="width: 80px;">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={displayedPtSlabs} for:item="pt">
+                                    <tr key={pt.tempId} class={pt.rowClass}>
+                                        <td>
+                                            <lightning-combobox 
+                                                value={pt.State__c} 
+                                                options={stateOptions} 
+                                                data-index={pt.actualIndex} 
+                                                data-field="State__c" 
+                                                onchange={handlePtChange} 
+                                                variant="label-hidden" 
+                                                placeholder="Select State">
+                                            </lightning-combobox>
+                                        </td>
+                                        <td>
+                                            <lightning-combobox 
+                                                value={pt.Effective_Period__c} 
+                                                options={periodOptions} 
+                                                data-index={pt.actualIndex} 
+                                                data-field="Effective_Period__c" 
+                                                onchange={handlePtChange} 
+                                                variant="label-hidden" 
+                                                placeholder="Period">
+                                            </lightning-combobox>
+                                        </td>
+                                        <td>
+                                            <lightning-input type="number" formatter="currency" value={pt.Slab_From__c} data-index={pt.actualIndex} data-field="Slab_From__c" onchange={handlePtChange} variant="label-hidden"></lightning-input>
+                                        </td>
+                                        <td>
+                                            <lightning-input type="number" formatter="currency" value={pt.Slab_To__c} data-index={pt.actualIndex} data-field="Slab_To__c" onchange={handlePtChange} variant="label-hidden" placeholder="No Limit"></lightning-input>
+                                        </td>
+                                        <td>
+                                            <lightning-input type="number" formatter="currency" step="0.01" value={pt.PT_Monthly__c} data-index={pt.actualIndex} data-field="PT_Monthly__c" onchange={handlePtChange} variant="label-hidden"></lightning-input>
+                                        </td>
+                                        <td>
+                                            <lightning-input type="number" formatter="currency" step="0.01" value={pt.PT_Half_Yearly__c} data-index={pt.actualIndex} data-field="PT_Half_Yearly__c" onchange={handlePtChange} variant="label-hidden"></lightning-input>
+                                        </td>
+                                        <td class="slds-text-align_center">
+                                            <lightning-button-icon icon-name="utility:delete" variant="border-filled" data-index={pt.actualIndex} onclick={handleDeletePtSlab} alternative-text="Delete PT Slab"></lightning-button-icon>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </template>
+                </div>
+            </lightning-tab>
+
+        </lightning-tabset>
+
+        <!-- Modal: Add New Financial Year -->
+        <template if:true={showAddYearModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                <div class="slds-modal__container" style="max-width: 440px;">
+                    <header class="slds-modal__header">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseAddYearModal}>
+                            <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium font-bold">Add Financial Year</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <lightning-input 
+                            label="Financial Year (e.g. 2028-29)" 
+                            value={newYearInput} 
+                            placeholder="YYYY-YY (e.g. 2028-29)" 
+                            onchange={handleNewYearInputChange}>
+                        </lightning-input>
+                        <p class="slds-m-top_x-small slds-text-body_small slds-text-color_weak">
+                            Standard statutory government defaults (CBDT tax slabs, EPFO, ESIC) will be pre-filled automatically for this year.
+                        </p>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" variant="neutral" onclick={handleCloseAddYearModal} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Create Year" variant="brand" onclick={handleConfirmAddYear}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+    </div>
+</template>

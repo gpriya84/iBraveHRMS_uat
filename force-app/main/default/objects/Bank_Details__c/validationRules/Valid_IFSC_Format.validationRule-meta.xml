@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ValidationRule xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Valid_IFSC_Format</fullName>
+    <active>true</active>
+    <description>Enforces standard 11-character Indian IFSC format (4 letters, 0, 6 alphanumeric characters) whenever IFSC Code is populated.</description>
+    <errorConditionFormula>AND(
+    NOT(ISBLANK(IFSC_Code__c)),
+    NOT(REGEX(UPPER(TRIM(IFSC_Code__c)), &quot;^[A-Z]{4}0[A-Z0-9]{6}$&quot;))
+)</errorConditionFormula>
+    <errorDisplayField>IFSC_Code__c</errorDisplayField>
+    <errorMessage>Invalid IFSC Code format. Enter a valid 11-character IFSC code (e.g., HDFC0001234 or SBIN0000835).</errorMessage>
+</ValidationRule>

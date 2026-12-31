@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <deploymentStatus>Deployed</deploymentStatus>
+    <description>Generic, permanent, org-wide field change audit log storing Insert, Update, Delete, and Undelete history across tracked objects.</description>
+    <enableActivities>false</enableActivities>
+    <enableBulkApi>true</enableBulkApi>
+    <enableReports>true</enableReports>
+    <enableSearch>true</enableSearch>
+    <enableSharing>true</enableSharing>
+    <enableStreamingApi>true</enableStreamingApi>
+    <label>Field Audit Log</label>
+    <nameField>
+        <displayFormat>LOG-{0000000}</displayFormat>
+        <label>Audit Log Number</label>
+        <type>AutoNumber</type>
+    </nameField>
+    <pluralLabel>Field Audit Logs</pluralLabel>
+    <sharingModel>Private</sharingModel>
+    <visibility>Public</visibility>
+</CustomObject>

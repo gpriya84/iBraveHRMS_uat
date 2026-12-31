@@ -1,18 +1,5 @@
-/**
- * TeamLeadDashboardController.cls
- * FIXED: getMyTeamMembers() now uses EffectiveUserResolver so both
- *        internal users AND site/community users see their team correctly.
- *
- * Root cause: Community users have Manager__c on Contact records set to
- * their ContactId (not their UserId). The plain UserInfo.getUserId() lookup
- * fails for them. EffectiveUserResolver tries all 4 resolution paths.
- */
 public without sharing class TeamLeadDashboardController {
 
-    /* ══════════════════════════════════════════════════════
-       INNER CLASS: runs WITHOUT sharing to bypass community
-       user visibility restrictions
-    ══════════════════════════════════════════════════════ */
     private without sharing class EffectiveUserResolver {
         public Id resolve() {
             Id currentUserId = UserInfo.getUserId();
@@ -79,16 +66,78 @@ public without sharing class TeamLeadDashboardController {
         }
     }
 
-    private without sharing class TeamMemberFetcher {
-        public List<Contact> fetch(Id effectiveId) {
-            return [
-                SELECT Id, Name, Employee_Id__c, Manager__c,
-                       Birthdate, Phone, MobilePhone, Email, Title
-                FROM   Contact
-                WHERE  Manager__c = :effectiveId
-                ORDER BY Name ASC
-            ];
+private without sharing class TeamMemberFetcher {
+    public List<Contact> fetch(Id effectiveId) {
+        // Step 1: Get all contacts under this manager
+        List<Contact> allContacts = [
+            SELECT Id, Name, Employee_Id__c, Manager__c,
+                   Birthdate, Phone, MobilePhone, Email, Title
+            FROM   Contact
+            WHERE  Manager__c = :effectiveId
+            ORDER BY Name ASC
+        ];
+        if (allContacts.isEmpty()) return allContacts;
+
+        // Step 2: Find which of those contacts have a linked User record
+        Set<Id> contactIds = new Map<Id, Contact>(allContacts).keySet();
+        Set<Id> contactsWithUser = new Set<Id>();
+        
+        // standard portal users
+        for (User u : [
+            SELECT ContactId FROM User
+            WHERE  ContactId IN :contactIds AND IsActive = true LIMIT 200
+        ]) {
+            contactsWithUser.add(u.ContactId);
         }
+        
+        // custom internal synced users
+        for (Contact c : [
+            SELECT Id FROM Contact 
+            WHERE Id IN :contactIds AND Internal_User__c != null
+        ]) {
+            contactsWithUser.add(c.Id);
+        }
+
+        // Step 3: Return only contacts that have an active linked User or internal sync
+        List<Contact> result = new List<Contact>();
+        for (Contact c : allContacts) {
+            if (contactsWithUser.contains(c.Id)) {
+                result.add(c);
+            }
+        }
+        return result;
+    }
+}
+
+    /**
+     * Helper to resolve User ID from Contact ID (Supports Portal & Internal Sync)
+     */
+    public static Id getUserIdForContact(Id contactId) {
+        if (contactId == null) return null;
+        // 1. Try standard Portal link
+        List<User> users = [SELECT Id FROM User WHERE ContactId = :contactId AND IsActive = true LIMIT 1];
+        if (!users.isEmpty()) return users[0].Id;
+        // 2. Try custom Internal sync
+        List<Contact> contacts = [SELECT Internal_User__c FROM Contact WHERE Id = :contactId AND Internal_User__c != null LIMIT 1];
+        if (!contacts.isEmpty()) return contacts[0].Internal_User__c;
+        return null;
+    }
+
+    /**
+     * Bulk helper to resolve User IDs from List of Contact IDs
+     */
+    public static List<Id> getUserIdsForContacts(List<Id> contactIds) {
+        if (contactIds == null || contactIds.isEmpty()) return new List<Id>();
+        Set<Id> userIds = new Set<Id>();
+        // Portal
+        for (User u : [SELECT Id FROM User WHERE ContactId IN :contactIds AND IsActive = true]) {
+            userIds.add(u.Id);
+        }
+        // Internal
+        for (Contact c : [SELECT Internal_User__c FROM Contact WHERE Id IN :contactIds AND Internal_User__c != null]) {
+            userIds.add(c.Internal_User__c);
+        }
+        return new List<Id>(userIds);
     }
 
     private static Id resolveEffectiveUserId() {
@@ -111,9 +160,8 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=true)
     public static List<Employee_Attendance__c> getAttendanceRecords(Id contactId) {
-        List<User> linkedUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (linkedUsers.isEmpty()) return new List<Employee_Attendance__c>();
-        Id empUserId = linkedUsers[0].Id;
+        Id empUserId = getUserIdForContact(contactId);
+        if (empUserId == null) return new List<Employee_Attendance__c>();
         return [
             SELECT  Id, Name, Date__c, Check_In_Time__c, Check_Out_Time__c,
                     Check_In_Location_Name__c, Check_Out_Location_Name__c,
@@ -136,9 +184,8 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=true)
     public static List<Timesheet__c> getTimesheetRecords(Id contactId) {
-        List<User> linkedUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (linkedUsers.isEmpty()) return new List<Timesheet__c>();
-        Id employeeUserId = linkedUsers[0].Id;
+        Id employeeUserId = getUserIdForContact(contactId);
+        if (employeeUserId == null) return new List<Timesheet__c>();
         Id currentUserId  = UserInfo.getUserId();
 
         List<Timesheet__c> results = [
@@ -169,9 +216,8 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=true)
     public static List<TimesheetEntry__c> getTimesheetEntries(Id contactId) {
-        List<User> linkedUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (linkedUsers.isEmpty()) return new List<TimesheetEntry__c>();
-        Id employeeUserId = linkedUsers[0].Id;
+        Id employeeUserId = getUserIdForContact(contactId);
+        if (employeeUserId == null) return new List<TimesheetEntry__c>();
         Id currentUserId  = UserInfo.getUserId();
 
         List<Timesheet__c> sheets = [
@@ -190,7 +236,7 @@ public without sharing class TeamLeadDashboardController {
                     Billing_Status__c, Date__c, Description__c, End_Time__c,
                     Overtime_Hours__c, Project__c, Project__r.Name,
                     Regular_Hours__c, Start_Time__c, Status__c,
-                    Submitted_Date__c, Task__c, Timesheet__c,
+                    Submitted_Date__c, Tasks__c, Timesheet__c,
                     Timesheet__r.Name, Total_Hours__c
             FROM    TimesheetEntry__c
             WHERE   Timesheet__c IN :sheetIds
@@ -199,13 +245,116 @@ public without sharing class TeamLeadDashboardController {
     }
 
     /* ══════════════════════════════════════════════════════
+       STEP 4B — WEEKLY TIMESHEET REPORT FOR ALL / SELECTED MEMBERS
+    ══════════════════════════════════════════════════════ */
+    @AuraEnabled(cacheable=true)
+    public static List<Map<String,Object>> getTeamWeeklyTimesheetReport(
+            List<Id> contactIds, Date startDate, Date endDate, Id selectedContactId) {
+        
+        List<Id> targetContactIds = new List<Id>();
+        if (selectedContactId != null) {
+            targetContactIds.add(selectedContactId);
+        } else if (contactIds != null && !contactIds.isEmpty()) {
+            targetContactIds.addAll(contactIds);
+        } else {
+            return new List<Map<String,Object>>();
+        }
+
+        List<Id> userIdsList = getUserIdsForContacts(targetContactIds);
+        Set<Id> userIdsSet = new Set<Id>(userIdsList);
+        if (userIdsSet.isEmpty()) return new List<Map<String,Object>>();
+
+        Map<Id, User> userMap = new Map<Id, User>([
+            SELECT Id, Name, Department, ContactId
+            FROM User
+            WHERE Id IN :userIdsSet
+        ]);
+
+        Map<Id, Contact> conMap = new Map<Id, Contact>([
+            SELECT Id, Name, Employee_Id__c, User_Department__c, Internal_User__c
+            FROM Contact
+            WHERE Id IN :targetContactIds
+        ]);
+
+        Map<Id, String> userToDept = new Map<Id, String>();
+        Map<Id, String> userToName = new Map<Id, String>();
+
+        for (Contact c : conMap.values()) {
+            if (c.Internal_User__c != null) {
+                if (String.isNotBlank(c.User_Department__c)) {
+                    userToDept.put(c.Internal_User__c, c.User_Department__c);
+                }
+                userToName.put(c.Internal_User__c, c.Name);
+            }
+        }
+        for (User u : userMap.values()) {
+            if (!userToDept.containsKey(u.Id) && String.isNotBlank(u.Department)) {
+                userToDept.put(u.Id, u.Department);
+            }
+            if (!userToName.containsKey(u.Id)) {
+                userToName.put(u.Id, u.Name);
+            }
+        }
+
+        List<TimesheetEntry__c> entries = [
+            SELECT  Id, Date__c, Project__r.Name, Tasks__c, Total_Hours__c,
+                    Billing_Status__c, Status__c, Approval_Status__c,
+                    Timesheet__r.Employee__c, Timesheet__r.Employee__r.Name,
+                    Timesheet__r.Employee__r.Department, Timesheet__r.Name
+            FROM    TimesheetEntry__c
+            WHERE   Timesheet__r.Employee__c IN :userIdsSet
+              AND   Date__c >= :startDate
+              AND   Date__c <= :endDate
+            ORDER BY Timesheet__r.Employee__r.Name ASC, Date__c DESC
+        ];
+
+        List<Map<String,Object>> result = new List<Map<String,Object>>();
+        for (TimesheetEntry__c e : entries) {
+            Id uid = e.Timesheet__r != null ? e.Timesheet__r.Employee__c : null;
+            String empName = uid != null && userToName.containsKey(uid)
+                ? userToName.get(uid)
+                : (e.Timesheet__r != null && e.Timesheet__r.Employee__r != null ? e.Timesheet__r.Employee__r.Name : '—');
+            
+            String dept = uid != null && userToDept.containsKey(uid)
+                ? userToDept.get(uid)
+                : (e.Timesheet__r != null && e.Timesheet__r.Employee__r != null && String.isNotBlank(e.Timesheet__r.Employee__r.Department)
+                    ? e.Timesheet__r.Employee__r.Department : '—');
+
+            String projName = e.Project__r != null && String.isNotBlank(e.Project__r.Name) ? e.Project__r.Name : '—';
+            String taskVal = String.isNotBlank(e.Tasks__c) ? e.Tasks__c : '—';
+            Decimal hrs = e.Total_Hours__c != null ? e.Total_Hours__c : 0;
+            String billing = String.isNotBlank(e.Billing_Status__c) ? e.Billing_Status__c : 'Billable';
+
+            String statusVal = 'Draft';
+            if (String.isNotBlank(e.Approval_Status__c)) {
+                statusVal = e.Approval_Status__c;
+            } else if (String.isNotBlank(e.Status__c)) {
+                statusVal = e.Status__c;
+            }
+
+            result.add(new Map<String,Object>{
+                'id'            => e.Id,
+                'employee'      => empName,
+                'department'    => dept,
+                'project'       => projName,
+                'dateVal'       => e.Date__c,
+                'dateStr'       => e.Date__c != null ? String.valueOf(e.Date__c) : '',
+                'task'          => taskVal,
+                'hours'         => hrs,
+                'billingStatus' => billing,
+                'status'        => statusVal
+            });
+        }
+        return result;
+    }
+
+    /* ══════════════════════════════════════════════════════
        STEP 4 — LEAVE REQUESTS
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=true)
     public static List<Leave_Request__c> getLeaveRequests(Id contactId) {
-        List<User> linkedUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (linkedUsers.isEmpty()) return new List<Leave_Request__c>();
-        Id empUserId = linkedUsers[0].Id;
+        Id empUserId = getUserIdForContact(contactId);
+        if (empUserId == null) return new List<Leave_Request__c>();
         return [
             SELECT  Id, Name, Employee__c, Employee__r.Name, Employee_ID__c,
                     Leave_Type__c, Leave_Type__r.Name, Leave_Type_Name__c,
@@ -224,32 +373,23 @@ public without sharing class TeamLeadDashboardController {
         ];
     }
 
-    @AuraEnabled
-    public static String updateLeaveStatus(Id leaveRequestId, String newStatus, String comments) {
-        try {
-            Leave_Request__c lr = [
-                SELECT Id, Status__c, Manager__c, Manager_Comments__c,
-                       Approved_By__c, Approved_Date__c,
-                       Rejected_By__c, Rejected_Date__c, Rejection_Reason__c
-                FROM   Leave_Request__c WHERE Id = :leaveRequestId LIMIT 1
-            ];
-            lr.Status__c           = newStatus;
-            lr.Manager__c          = UserInfo.getUserId();
-            lr.Manager_Comments__c = String.isNotBlank(comments) ? comments : '';
-            if (newStatus == 'Approved') {
-                lr.Approved_By__c   = UserInfo.getUserId();
-                lr.Approved_Date__c = DateTime.now();
-            } else if (newStatus == 'Rejected') {
-                lr.Rejected_By__c      = UserInfo.getUserId();
-                lr.Rejected_Date__c    = DateTime.now();
-                lr.Rejection_Reason__c = String.isNotBlank(comments) ? comments : 'Rejected by manager';
-            }
-            update lr;
-            return 'SUCCESS';
-        } catch (Exception e) {
-            throw new AuraHandledException('Update failed: ' + e.getMessage());
-        }
+// In TeamLeadDashboardController.updateLeaveStatus
+@AuraEnabled
+public static void updateLeaveStatus(Id leaveRequestId, String newStatus, String comments) {
+    Leave_Request__c lr = [
+        SELECT Id, Status__c FROM Leave_Request__c WHERE Id = :leaveRequestId LIMIT 1
+    ];
+    // Guard: if already actioned, the VF page email link is stale — reject silently
+    if (lr.Status__c != 'Pending') {
+        throw new AuraHandledException(
+            'This request has already been ' + lr.Status__c.toLowerCase() +
+            '. No further action needed.'
+        );
     }
+    lr.Status__c = newStatus;
+    if (String.isNotBlank(comments)) lr.Manager_Comments__c = comments;
+    update lr;
+}
 
     /* ══════════════════════════════════════════════════════
        STEP 6 — MONTHLY ATTENDANCE SUMMARY
@@ -258,11 +398,10 @@ public without sharing class TeamLeadDashboardController {
     public static Map<String, Object> getMonthlyAttendanceSummary(Id contactId) {
         Date firstDay = Date.today().toStartOfMonth();
         Date today    = Date.today();
-        List<User> sumUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (sumUsers.isEmpty()) {
+        Id sumUserId = getUserIdForContact(contactId);
+        if (sumUserId == null) {
             return new Map<String, Object>{'total'=>0,'present'=>0,'late'=>0,'absent'=>0,'rate'=>0};
         }
-        Id sumUserId = sumUsers[0].Id;
         List<Employee_Attendance__c> recs = [
             SELECT Status__c FROM Employee_Attendance__c
             WHERE Employee_Name__c = :sumUserId AND Date__c >= :firstDay AND Date__c <= :today
@@ -291,9 +430,8 @@ public without sharing class TeamLeadDashboardController {
 
     @AuraEnabled(cacheable=true)
     public static List<Project_Assignment__c> getProjectAssignments(Id contactId) {
-        List<User> linkedUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (linkedUsers.isEmpty()) return new List<Project_Assignment__c>();
-        Id empUserId = linkedUsers[0].Id;
+        Id empUserId = getUserIdForContact(contactId);
+        if (empUserId == null) return new List<Project_Assignment__c>();
         return [
             SELECT  Id, Name, Employee__c, Employee__r.Name, Employment_Status__c,
                     Project__c, Project__r.Name, Project__r.Status__c,
@@ -310,11 +448,17 @@ public without sharing class TeamLeadDashboardController {
         List<Id> contactIds, Id projectId, String role, String employmentStatus
     ) {
         ProjectAssignResult res = new ProjectAssignResult();
-        List<User> empUsers = [SELECT Id, ContactId FROM User WHERE ContactId IN :contactIds];
-        Map<Id, Id> contactToUser = new Map<Id, Id>();
-        for (User u : empUsers) { contactToUser.put(u.ContactId, u.Id); }
-        List<Id> userIds = new List<Id>(contactToUser.values());
+        List<Id> userIds = getUserIdsForContacts(contactIds);
         if (userIds.isEmpty()) throw new AuraHandledException('No portal users found for selected employees.');
+        
+        Map<Id, Id> contactToUser = new Map<Id, Id>();
+        // Match them back for the loop below
+        List<User> empUsers = [SELECT Id, ContactId FROM User WHERE Id IN :userIds];
+        for (User u : empUsers) { if(u.ContactId != null) contactToUser.put(u.ContactId, u.Id); }
+        // Also sync contacts
+        for (Contact c : [SELECT Id, Internal_User__c FROM Contact WHERE Id IN :contactIds AND Internal_User__c != null]) {
+            contactToUser.put(c.Id, c.Internal_User__c);
+        }
         Set<Id> alreadyAssigned = new Set<Id>();
         for (Project_Assignment__c existing : [
             SELECT Employee__c FROM Project_Assignment__c
@@ -354,8 +498,16 @@ public without sharing class TeamLeadDashboardController {
        TEAM ATTENDANCE SUMMARY
        viewType: 'today' | 'weekly' | 'month_0'..'month_11'
     ══════════════════════════════════════════════════════ */
+    
+    /* ══════════════════════════════════════════════════════
+   TEAM ATTENDANCE SUMMARY  — FIXED ATTENDANCE RATE
+   Formula: (Present + Leave Days + Public Holidays) / Calendar Days × 100
+   viewType: 'today' | 'weekly' | 'month_0'..'month_11'
+══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=false)
     public static List<Map<String,Object>> getTeamSummary(List<Id> contactIds, String viewType) {
+        List<Id> userIdsList = getUserIdsForContacts(contactIds);
+        Set<Id> userIds = new Set<Id>(userIdsList);
         Date today = Date.today();
         Date startDate, endDate, queryEndDate;
 
@@ -394,94 +546,135 @@ public without sharing class TeamLeadDashboardController {
                 queryEndDate = (monthIdx == currentMonth0) ? today : endDate;
             }
         } else {
+            // Default fallback
             startDate    = today.toStartOfMonth();
             endDate      = today;
             queryEndDate = today;
         }
 
-        Integer workingDays = countWorkingDays(startDate, endDate);
+// ✅ Working days for LOP — only count days elapsed so far (queryEndDate)
+Integer workingDays = countWorkingDays(startDate, queryEndDate);
 
-        List<User> users = [SELECT Id, ContactId FROM User WHERE ContactId IN :contactIds];
-        Map<Id,Id> c2u = new Map<Id,Id>();
-        for (User u : users) { if (u.ContactId != null) c2u.put(u.ContactId, u.Id); }
+// ✅ For rate formula — always use FULL month bounds
+// endDate = last day of the month (April 30), regardless of today
+Integer calendarDaysFullMonth = startDate.daysBetween(endDate) + 1;
+Integer workingDaysFullMonth  = countWorkingDays(startDate, endDate);
+Integer weekendCountFullMonth = calendarDaysFullMonth - workingDaysFullMonth;
 
-        Map<Id,Contact> conMap = new Map<Id,Contact>([
-            SELECT Id, Name, Employee_Id__c FROM Contact WHERE Id IN :contactIds
-        ]);
+// Public holidays — query against full month too
+List<Holiday__c> holidays = [
+    SELECT Holiday_Date__c FROM Holiday__c
+    WHERE  Holiday_Date__c >= :startDate
+    AND    Holiday_Date__c <= :endDate   // ← full month end, not queryEndDate
+];
+Set<Date> holidayDates = new Set<Date>();
+for (Holiday__c h : holidays) { holidayDates.add(h.Holiday_Date__c); }
+Integer publicHolidayCount = holidayDates.size();
 
-        List<Id> userIds = c2u.values();
+    // ✅ Weekends in range
+    Integer weekendCount = calendarDaysFullMonth - workingDays;
 
-        List<Employee_Attendance__c> atts = userIds.isEmpty()
-            ? new List<Employee_Attendance__c>()
-            : [
-                SELECT Employee_Name__c, Date__c, Status__c, Hours_Worked__c
-                FROM   Employee_Attendance__c
-                WHERE  Employee_Name__c IN :userIds
-                AND    Date__c >= :startDate
-                AND    Date__c <= :queryEndDate
-            ];
-
-        Map<Id,Integer> presMap = new Map<Id,Integer>();
-        Map<Id,Integer> lateMap = new Map<Id,Integer>();
-        Map<Id,Integer> absMap  = new Map<Id,Integer>();
-        Map<Id,Decimal> hrsMap  = new Map<Id,Decimal>();
-
-        for (Employee_Attendance__c r : atts) {
-            Id uid = r.Employee_Name__c;
-            String s = (r.Status__c != null ? r.Status__c : '').toLowerCase();
-            if (!presMap.containsKey(uid)) {
-                presMap.put(uid, 0); lateMap.put(uid, 0); absMap.put(uid, 0); hrsMap.put(uid, 0);
-            }
-            if      (s.contains('present')) { presMap.put(uid, presMap.get(uid) + 1); }
-            else if (s.contains('late'))    { presMap.put(uid, presMap.get(uid) + 1);
-                                              lateMap.put(uid, lateMap.get(uid) + 1); }
-            else if (s.contains('absent'))  { absMap.put(uid, absMap.get(uid) + 1); }
-            if (r.Hours_Worked__c != null)  { hrsMap.put(uid, hrsMap.get(uid) + r.Hours_Worked__c); }
-        }
-
-        List<Leave_Request__c> leaves = userIds.isEmpty()
-            ? new List<Leave_Request__c>()
-            : [
-                SELECT Employee__c, Total_Days__c
-                FROM   Leave_Request__c
-                WHERE  Employee__c IN :userIds
-                AND    Start_Date__c <= :queryEndDate
-                AND    End_Date__c   >= :startDate
-                AND    Status__c = 'Approved'
-            ];
-        Map<Id,Decimal> lvMap = new Map<Id,Decimal>();
-        for (Leave_Request__c lr : leaves) {
-            Decimal d = lvMap.containsKey(lr.Employee__c) ? lvMap.get(lr.Employee__c) : 0;
-            lvMap.put(lr.Employee__c, d + (lr.Total_Days__c != null ? lr.Total_Days__c : 0));
-        }
-
-        List<Map<String,Object>> rows = new List<Map<String,Object>>();
-        for (Id cId : contactIds) {
-            Contact con  = conMap.get(cId);
-            Id uid       = c2u.get(cId);
-            Integer pres = uid != null && presMap.containsKey(uid) ? presMap.get(uid) : 0;
-            Integer late = uid != null && lateMap.containsKey(uid) ? lateMap.get(uid) : 0;
-            Integer abs2 = uid != null && absMap.containsKey(uid)  ? absMap.get(uid)  : 0;
-            Decimal hrs  = uid != null && hrsMap.containsKey(uid)  ? hrsMap.get(uid)  : 0;
-            Decimal lv   = uid != null && lvMap.containsKey(uid)   ? lvMap.get(uid)   : 0;
-            Decimal lop  = Math.max(0, workingDays - pres - lv);
-            Decimal rate = workingDays > 0 ? ((pres * 100.0) / workingDays).setScale(1) : 0;
-            rows.add(new Map<String,Object>{
-                'contactId'   => cId,
-                'name'        => con != null ? con.Name           : '',
-                'employeeId'  => con != null ? con.Employee_Id__c : '',
-                'present'     => pres,
-                'late'        => late,
-                'absent'      => abs2,
-                'leaveDays'   => lv,
-                'lop'         => lop,
-                'totalHrs'    => hrs.setScale(1),
-                'workingDays' => workingDays,
-                'rate'        => rate
-            });
-        }
-        return rows;
+    // ── User / Contact lookups ──────────────────────────────
+    List<User> users = [SELECT Id, ContactId FROM User WHERE Id IN :userIds];
+    Map<Id,Id> c2u = new Map<Id,Id>();
+    for (User u : users) { if (u.ContactId != null) c2u.put(u.ContactId, u.Id); }
+    // Backfill sync field mappings
+    for (Contact c : [SELECT Id, Internal_User__c FROM Contact WHERE Id IN :contactIds AND Internal_User__c != null]) {
+        if (c.Internal_User__c != null) c2u.put(c.Id, c.Internal_User__c);
     }
+
+    Map<Id,Contact> conMap = new Map<Id,Contact>([
+        SELECT Id, Name, Employee_Id__c FROM Contact WHERE Id IN :contactIds
+    ]);
+
+    // ── Attendance records ─────────────────────────────────
+    List<Employee_Attendance__c> atts = userIds.isEmpty()
+        ? new List<Employee_Attendance__c>()
+        : [
+            SELECT Employee_Name__c, Date__c, Status__c, Hours_Worked__c
+            FROM   Employee_Attendance__c
+            WHERE  Employee_Name__c IN :userIds
+            AND    Date__c >= :startDate
+            AND    Date__c <= :queryEndDate
+        ];
+
+    Map<Id,Integer> presMap = new Map<Id,Integer>();
+    Map<Id,Integer> lateMap = new Map<Id,Integer>();
+    Map<Id,Integer> absMap  = new Map<Id,Integer>();
+    Map<Id,Decimal> hrsMap  = new Map<Id,Decimal>();
+
+    for (Employee_Attendance__c r : atts) {
+        Id uid = r.Employee_Name__c;
+        String s = (r.Status__c != null ? r.Status__c : '').toLowerCase();
+        if (!presMap.containsKey(uid)) {
+            presMap.put(uid, 0); lateMap.put(uid, 0); absMap.put(uid, 0); hrsMap.put(uid, 0);
+        }
+        if      (s.contains('present')) { presMap.put(uid, presMap.get(uid) + 1); }
+        else if (s.contains('late'))    { presMap.put(uid, presMap.get(uid) + 1);
+                                          lateMap.put(uid, lateMap.get(uid) + 1); }
+        else if (s.contains('absent'))  { absMap.put(uid, absMap.get(uid) + 1); }
+        if (r.Hours_Worked__c != null)  { hrsMap.put(uid, hrsMap.get(uid) + r.Hours_Worked__c); }
+    }
+
+    // ── Approved leaves ────────────────────────────────────
+    List<Leave_Request__c> leaves = userIds.isEmpty()
+        ? new List<Leave_Request__c>()
+        : [
+            SELECT Employee__c, Total_Days__c
+            FROM   Leave_Request__c
+            WHERE  Employee__c IN :userIds
+            AND    Start_Date__c <= :queryEndDate
+            AND    End_Date__c   >= :startDate
+            AND    Status__c = 'Approved'
+        ];
+    Map<Id,Decimal> lvMap = new Map<Id,Decimal>();
+    for (Leave_Request__c lr : leaves) {
+        Decimal d = lvMap.containsKey(lr.Employee__c) ? lvMap.get(lr.Employee__c) : 0;
+        lvMap.put(lr.Employee__c, d + (lr.Total_Days__c != null ? lr.Total_Days__c : 0));
+    }
+
+    // ── Build rows ─────────────────────────────────────────
+// ── Build rows ─────────────────────────────────────────
+List<Map<String,Object>> rows = new List<Map<String,Object>>();
+for (Id cId : contactIds) {
+    Contact con  = conMap.get(cId);
+    Id uid       = c2u.get(cId);
+    Integer pres = uid != null && presMap.containsKey(uid) ? presMap.get(uid) : 0;
+    Integer late = uid != null && lateMap.containsKey(uid) ? lateMap.get(uid) : 0;
+    Integer abs2 = uid != null && absMap.containsKey(uid)  ? absMap.get(uid)  : 0;
+    Decimal hrs  = uid != null && hrsMap.containsKey(uid)  ? hrsMap.get(uid)  : 0;
+    Decimal lv   = uid != null && lvMap.containsKey(uid)   ? lvMap.get(uid)   : 0;
+
+    // LOP = working days - present - approved leave (floor at 0)
+    Decimal lop  = Math.max(0, workingDays - pres - lv);
+
+    // ✅ FORMULA: (Present + Weekends + Public Holidays) / Calendar Days × 100
+    // weekendCount and publicHolidayCount are the same for all employees
+Decimal numerator = pres + weekendCountFullMonth + publicHolidayCount;
+Decimal rate = calendarDaysFullMonth > 0
+    ? (numerator * 100.0 / calendarDaysFullMonth).setScale(1)
+    : 0;
+
+
+    rows.add(new Map<String,Object>{
+        'contactId'      => cId,
+        'name'           => con != null ? con.Name           : '',
+        'employeeId'     => con != null ? con.Employee_Id__c : '',
+        'present'        => pres,
+        'late'           => late,
+        'absent'         => abs2,
+        'leaveDays'      => lv,
+        'lop'            => lop,
+        'totalHrs'       => hrs.setScale(1),
+        'workingDays'    => workingDays,
+        'calendarDays'   => calendarDaysFullMonth,
+        'publicHolidays' => publicHolidayCount,
+        'weekends'       => weekendCountFullMonth,
+        'rate'           => rate
+    });
+}
+return rows;
+}
 
     private static Integer countWorkingDays(Date startDate, Date endDate) {
         Integer count = 0;
@@ -493,140 +686,215 @@ public without sharing class TeamLeadDashboardController {
         }
         return count;
     }
+/* ══════════════════════════════════════════════════════
+   TEAM TIMESHEET SUMMARY  — FIXED
+   viewType: 'today' | 'weekly' | 'month_0'..'month_11'
+══════════════════════════════════════════════════════ */
+@AuraEnabled(cacheable=false)
+public static List<Map<String,Object>> getTeamTimesheetSummary(
+        List<Id> contactIds, String viewType) {
+    List<Id> userIdsList = getUserIdsForContacts(contactIds);
+    Set<Id> userIdsSet = new Set<Id>(userIdsList);
+    Date today = Date.today();
+    Date startDate, endDate;
 
-    /* ══════════════════════════════════════════════════════
-       TEAM TIMESHEET SUMMARY
-    ══════════════════════════════════════════════════════ */
-    @AuraEnabled(cacheable=false)
-    public static List<Map<String,Object>> getTeamTimesheetSummary(
-            List<Id> contactIds, String viewType) {
-        Date today = Date.today();
-        Date startDate, endDate;
+    // ✅ FIX 1: Full month_X parsing (was missing — fell to else → always current month)
+    if (viewType == 'today') {
+        startDate = today;
+        endDate   = today;
 
-        if (viewType == 'today') {
-            startDate = today; endDate = today;
-        } else if (viewType == 'weekly') {
-            Integer dayOfWeek = Math.mod(Date.newInstance(1900,1,7).daysBetween(today), 7);
-            startDate = today.addDays(-dayOfWeek); endDate = today;
+    } else if (viewType == 'weekly') {
+        // ✅ FIX 2: Monday-based week (consistent with getTeamSummary)
+        Integer dow = Math.mod(Date.newInstance(1900, 1, 7).daysBetween(today), 7);
+        Integer daysFromMon;
+        if      (dow == 0) daysFromMon = 6;
+        else if (dow == 6) daysFromMon = 0;
+        else               daysFromMon = dow - 1;
+        startDate = today.addDays(-daysFromMon);
+        endDate   = today;
+
+    } else if (viewType != null && viewType.startsWith('month_')) {
+        // ✅ FIX 3: Parse month_0..month_11 correctly
+        String monthStr = viewType.substring(6).trim();
+        if (!monthStr.isNumeric()) {
+            startDate = today.toStartOfMonth();
+            endDate   = today;
         } else {
-            startDate = today.toStartOfMonth(); endDate = today;
-        }
-
-        Integer workingDays = countWorkingDays(startDate, endDate);
-        Decimal targetHours = workingDays * 8;
-
-        List<User> users = [SELECT Id, ContactId FROM User WHERE ContactId IN :contactIds];
-        Map<Id,Id> c2u = new Map<Id,Id>();
-        for (User u : users) { if (u.ContactId != null) c2u.put(u.ContactId, u.Id); }
-        Map<Id,Contact> conMap = new Map<Id,Contact>([
-            SELECT Id, Name, Employee_Id__c FROM Contact WHERE Id IN :contactIds
-        ]);
-        List<Id> userIds = c2u.values();
-
-        List<TimesheetEntry__c> entries = userIds.isEmpty()
-            ? new List<TimesheetEntry__c>()
-            : [
-                SELECT  Id, Timesheet__c, Timesheet__r.Employee__c,
-                        Timesheet__r.Approval_Status__c, Date__c,
-                        Total_Hours__c, Billing_Status__c,
-                        Approval_Status__c, Status__c
-                FROM    TimesheetEntry__c
-                WHERE   Timesheet__r.Employee__c IN :userIds
-                AND     Date__c >= :startDate
-                AND     Date__c <= :endDate
-            ];
-
-        Map<Id,Decimal> logBillMap     = new Map<Id,Decimal>();
-        Map<Id,Decimal> logNonBillMap  = new Map<Id,Decimal>();
-        Map<Id,Decimal> logShadowMap   = new Map<Id,Decimal>();
-        Map<Id,Decimal> appBillMap     = new Map<Id,Decimal>();
-        Map<Id,Decimal> appNonBillMap  = new Map<Id,Decimal>();
-        Map<Id,Decimal> appShadowMap   = new Map<Id,Decimal>();
-        Map<Id,Decimal> rejBillMap     = new Map<Id,Decimal>();
-        Map<Id,Decimal> rejNonBillMap  = new Map<Id,Decimal>();
-        Map<Id,Decimal> rejShadowMap   = new Map<Id,Decimal>();
-        Map<Id,Integer> submittedMap   = new Map<Id,Integer>();
-        Map<Id,Integer> approvedCntMap = new Map<Id,Integer>();
-        Map<Id,Integer> rejectedCntMap = new Map<Id,Integer>();
-
-        for (TimesheetEntry__c e : entries) {
-            Id uid = e.Timesheet__r.Employee__c;
-            if (uid == null) continue;
-            if (!logBillMap.containsKey(uid)) {
-                logBillMap.put(uid,0); logNonBillMap.put(uid,0); logShadowMap.put(uid,0);
-                appBillMap.put(uid,0); appNonBillMap.put(uid,0); appShadowMap.put(uid,0);
-                rejBillMap.put(uid,0); rejNonBillMap.put(uid,0); rejShadowMap.put(uid,0);
-                submittedMap.put(uid,0); approvedCntMap.put(uid,0); rejectedCntMap.put(uid,0);
+            Integer monthIdx      = Integer.valueOf(monthStr);
+            Integer year          = today.year();
+            Integer month1        = monthIdx + 1;          // 0-based → 1-based
+            Integer currentMonth0 = today.month() - 1;
+            startDate = Date.newInstance(year, month1, 1);
+            if (month1 == 12) {
+                endDate = Date.newInstance(year + 1, 1, 1).addDays(-1);
+            } else {
+                endDate = Date.newInstance(year, month1 + 1, 1).addDays(-1);
             }
-            Decimal hrs = e.Total_Hours__c != null ? e.Total_Hours__c : 0;
-            String billing = (e.Billing_Status__c != null ? e.Billing_Status__c : '').toLowerCase().trim();
-            Boolean isBillable    = billing == 'billable';
-            Boolean isNonBillable = billing.contains('non') || billing == 'non-billable' || billing == 'nonbillable';
-            Boolean isShadow      = billing == 'shadow';
-            if (!isBillable && !isNonBillable && !isShadow) isBillable = true;
-            if      (isBillable)    logBillMap.put(uid, logBillMap.get(uid) + hrs);
-            else if (isNonBillable) logNonBillMap.put(uid, logNonBillMap.get(uid) + hrs);
-            else                    logShadowMap.put(uid, logShadowMap.get(uid) + hrs);
-
-            String entryApproval = e.Approval_Status__c != null ? e.Approval_Status__c.toLowerCase() : '';
-            String sheetApproval = e.Timesheet__r.Approval_Status__c != null ? e.Timesheet__r.Approval_Status__c.toLowerCase() : '';
-            String entryStatus   = e.Status__c != null ? e.Status__c.toLowerCase() : '';
-            Boolean isSubmitted  = entryStatus.contains('submit') || sheetApproval.contains('submit')
-                                 || sheetApproval.contains('pending') || sheetApproval.contains('approved')
-                                 || sheetApproval.contains('rejected');
-            if (isSubmitted) submittedMap.put(uid, submittedMap.get(uid) + 1);
-            Boolean isApproved = entryApproval.contains('approved') || sheetApproval.contains('approved');
-            Boolean isRejected = entryApproval.contains('rejected') || sheetApproval.contains('rejected');
-            if (isApproved) {
-                approvedCntMap.put(uid, approvedCntMap.get(uid) + 1);
-                if      (isBillable)    appBillMap.put(uid, appBillMap.get(uid) + hrs);
-                else if (isNonBillable) appNonBillMap.put(uid, appNonBillMap.get(uid) + hrs);
-                else                    appShadowMap.put(uid, appShadowMap.get(uid) + hrs);
-            }
-            if (isRejected) {
-                rejectedCntMap.put(uid, rejectedCntMap.get(uid) + 1);
-                if      (isBillable)    rejBillMap.put(uid, rejBillMap.get(uid) + hrs);
-                else if (isNonBillable) rejNonBillMap.put(uid, rejNonBillMap.get(uid) + hrs);
-                else                    rejShadowMap.put(uid, rejShadowMap.get(uid) + hrs);
-            }
+            // For current month, cap at today; past months use full month end
+            if (monthIdx == currentMonth0) endDate = today;
         }
-
-        List<Map<String,Object>> rows = new List<Map<String,Object>>();
-        for (Id cId : contactIds) {
-            Contact con = conMap.get(cId);
-            Id uid      = c2u.get(cId);
-            Decimal lB   = uid != null && logBillMap.containsKey(uid)    ? logBillMap.get(uid).setScale(1)    : 0;
-            Decimal lNB  = uid != null && logNonBillMap.containsKey(uid) ? logNonBillMap.get(uid).setScale(1) : 0;
-            Decimal lSh  = uid != null && logShadowMap.containsKey(uid)  ? logShadowMap.get(uid).setScale(1)  : 0;
-            Decimal lT   = lB + lNB + lSh;
-            Decimal aB   = uid != null && appBillMap.containsKey(uid)    ? appBillMap.get(uid).setScale(1)    : 0;
-            Decimal aNB  = uid != null && appNonBillMap.containsKey(uid) ? appNonBillMap.get(uid).setScale(1) : 0;
-            Decimal aSh  = uid != null && appShadowMap.containsKey(uid)  ? appShadowMap.get(uid).setScale(1)  : 0;
-            Decimal aT   = aB + aNB + aSh;
-            Decimal rB   = uid != null && rejBillMap.containsKey(uid)    ? rejBillMap.get(uid).setScale(1)    : 0;
-            Decimal rNB  = uid != null && rejNonBillMap.containsKey(uid) ? rejNonBillMap.get(uid).setScale(1) : 0;
-            Decimal rSh  = uid != null && rejShadowMap.containsKey(uid)  ? rejShadowMap.get(uid).setScale(1)  : 0;
-            Decimal rT   = rB + rNB + rSh;
-            Integer submt  = uid != null && submittedMap.containsKey(uid)   ? submittedMap.get(uid)   : 0;
-            Integer appCnt = uid != null && approvedCntMap.containsKey(uid) ? approvedCntMap.get(uid) : 0;
-            Integer rejCnt = uid != null && rejectedCntMap.containsKey(uid) ? rejectedCntMap.get(uid) : 0;
-            Decimal tgt    = targetHours > 0 ? targetHours : 1;
-            Decimal prodB  = targetHours > 0 ? ((aB  * 100.0) / tgt).setScale(1) : 0;
-            Decimal prodNB = targetHours > 0 ? ((aNB * 100.0) / tgt).setScale(1) : 0;
-            Decimal prodS  = targetHours > 0 ? ((aSh * 100.0) / tgt).setScale(1) : 0;
-            Decimal prodT  = targetHours > 0 ? ((aT  * 100.0) / tgt).setScale(1) : 0;
-            rows.add(new Map<String,Object>{
-                'contactId'=>cId,'name'=>con!=null?con.Name:'','employeeId'=>con!=null?con.Employee_Id__c:'',
-                'loggedBillable'=>lB,'loggedNonBillable'=>lNB,'loggedShadow'=>lSh,'loggedTotal'=>lT,
-                'approvedBillable'=>aB,'approvedNonBillable'=>aNB,'approvedShadow'=>aSh,'approvedTotal'=>aT,
-                'rejectedBillable'=>rB,'rejectedNonBillable'=>rNB,'rejectedShadow'=>rSh,'rejectedTotal'=>rT,
-                'submitted'=>submt,'approved'=>appCnt,'rejected'=>rejCnt,
-                'prodBillable'=>prodB,'prodNonBillable'=>prodNB,'prodShadow'=>prodS,'productivityRate'=>prodT,
-                'loggedHours'=>lT,'rejectedHours'=>rT
-            });
-        }
-        return rows;
+    } else {
+        startDate = today.toStartOfMonth();
+        endDate   = today;
     }
+
+    List<User> users = [SELECT Id, ContactId FROM User WHERE Id IN :userIdsSet];
+    Map<Id,Id> c2u = new Map<Id,Id>();
+    for (User u : users) {
+        if (u.ContactId != null) {
+            c2u.put(u.ContactId, u.Id);
+        }
+    }
+    for (Contact c : [SELECT Id, Internal_User__c FROM Contact WHERE Id IN :contactIds AND Internal_User__c != null]) {
+        if (c.Internal_User__c != null) c2u.put(c.Id, c.Internal_User__c);
+    }
+    Map<Id,Contact> conMap = new Map<Id,Contact>([
+        SELECT Id, Name, Employee_Id__c FROM Contact WHERE Id IN :contactIds
+    ]);
+
+    Map<Id, TimesheetProductivityService.ProductivityMetrics> prodMap =
+        TimesheetProductivityService.calculateBulkProductivity(userIdsSet, startDate, endDate);
+
+    List<Id> userIds = new List<Id>(userIdsSet);
+
+    List<TimesheetEntry__c> entries = userIds.isEmpty()
+        ? new List<TimesheetEntry__c>()
+        : [
+            SELECT  Id, Timesheet__c, Timesheet__r.Employee__c,
+                    Timesheet__r.Approval_Status__c, Date__c,
+                    Total_Hours__c, Billing_Status__c,
+                    Approval_Status__c, Status__c
+            FROM    TimesheetEntry__c
+            WHERE   Timesheet__r.Employee__c IN :userIds
+            AND     Date__c >= :startDate
+            AND     Date__c <= :endDate
+        ];
+
+    Map<Id,Decimal> logBillMap     = new Map<Id,Decimal>();
+    Map<Id,Decimal> logNonBillMap  = new Map<Id,Decimal>();
+    Map<Id,Decimal> logShadowMap   = new Map<Id,Decimal>();
+    Map<Id,Decimal> appBillMap     = new Map<Id,Decimal>();
+    Map<Id,Decimal> appNonBillMap  = new Map<Id,Decimal>();
+    Map<Id,Decimal> appShadowMap   = new Map<Id,Decimal>();
+    Map<Id,Decimal> rejBillMap     = new Map<Id,Decimal>();
+    Map<Id,Decimal> rejNonBillMap  = new Map<Id,Decimal>();
+    Map<Id,Decimal> rejShadowMap   = new Map<Id,Decimal>();
+    Map<Id,Integer> submittedMap   = new Map<Id,Integer>();
+    Map<Id,Integer> approvedCntMap = new Map<Id,Integer>();
+    Map<Id,Integer> rejectedCntMap = new Map<Id,Integer>();
+
+    for (TimesheetEntry__c e : entries) {
+        Id uid = e.Timesheet__r.Employee__c;
+        if (uid == null) continue;
+        if (!logBillMap.containsKey(uid)) {
+            logBillMap.put(uid,0); logNonBillMap.put(uid,0); logShadowMap.put(uid,0);
+            appBillMap.put(uid,0); appNonBillMap.put(uid,0); appShadowMap.put(uid,0);
+            rejBillMap.put(uid,0); rejNonBillMap.put(uid,0); rejShadowMap.put(uid,0);
+            submittedMap.put(uid,0); approvedCntMap.put(uid,0); rejectedCntMap.put(uid,0);
+        }
+        Decimal hrs = e.Total_Hours__c != null ? e.Total_Hours__c : 0;
+        String billing = (e.Billing_Status__c != null ? e.Billing_Status__c : '').toLowerCase().trim();
+        Boolean isBillable    = billing == 'billable';
+        Boolean isNonBillable = billing.contains('non') || billing == 'non-billable' || billing == 'nonbillable';
+        Boolean isShadow      = billing == 'shadow';
+        if (!isBillable && !isNonBillable && !isShadow) isBillable = true;
+
+        if      (isBillable)    logBillMap.put(uid, logBillMap.get(uid) + hrs);
+        else if (isNonBillable) logNonBillMap.put(uid, logNonBillMap.get(uid) + hrs);
+        else                    logShadowMap.put(uid, logShadowMap.get(uid) + hrs);
+
+        String entryApproval = e.Approval_Status__c != null ? e.Approval_Status__c.toLowerCase() : '';
+        String sheetApproval = e.Timesheet__r.Approval_Status__c != null ? e.Timesheet__r.Approval_Status__c.toLowerCase() : '';
+        String entryStatus   = e.Status__c != null ? e.Status__c.toLowerCase() : '';
+
+        Boolean isSubmitted = entryStatus.contains('submit') || sheetApproval.contains('submit')
+                           || sheetApproval.contains('pending') || sheetApproval.contains('approved')
+                           || sheetApproval.contains('rejected');
+        if (isSubmitted) submittedMap.put(uid, submittedMap.get(uid) + 1);
+
+        Boolean isApproved = entryApproval.contains('approved') || sheetApproval.contains('approved');
+        Boolean isRejected = entryApproval.contains('rejected') || sheetApproval.contains('rejected');
+
+        if (isApproved) {
+            approvedCntMap.put(uid, approvedCntMap.get(uid) + 1);
+            if      (isBillable)    appBillMap.put(uid, appBillMap.get(uid) + hrs);
+            else if (isNonBillable) appNonBillMap.put(uid, appNonBillMap.get(uid) + hrs);
+            else                    appShadowMap.put(uid, appShadowMap.get(uid) + hrs);
+        }
+        if (isRejected) {
+            rejectedCntMap.put(uid, rejectedCntMap.get(uid) + 1);
+            if      (isBillable)    rejBillMap.put(uid, rejBillMap.get(uid) + hrs);
+            else if (isNonBillable) rejNonBillMap.put(uid, rejNonBillMap.get(uid) + hrs);
+            else                    rejShadowMap.put(uid, rejShadowMap.get(uid) + hrs);
+        }
+    }
+
+    List<Map<String,Object>> rows = new List<Map<String,Object>>();
+    for (Id cId : contactIds) {
+        Contact con = conMap.get(cId);
+        Id uid      = c2u.get(cId);
+
+        TimesheetProductivityService.ProductivityMetrics m =
+            (uid != null) ? prodMap.get(uid) : null;
+        if (m == null) m = new TimesheetProductivityService.ProductivityMetrics();
+
+        Decimal lB  = uid != null && logBillMap.containsKey(uid)    ? logBillMap.get(uid).setScale(1)    : 0;
+        Decimal lNB = uid != null && logNonBillMap.containsKey(uid) ? logNonBillMap.get(uid).setScale(1) : 0;
+        Decimal lSh = uid != null && logShadowMap.containsKey(uid)  ? logShadowMap.get(uid).setScale(1)  : 0;
+        Decimal lT  = lB + lNB + lSh;
+        Decimal aB  = uid != null && appBillMap.containsKey(uid)    ? appBillMap.get(uid).setScale(1)    : 0;
+        Decimal aNB = uid != null && appNonBillMap.containsKey(uid) ? appNonBillMap.get(uid).setScale(1) : 0;
+        Decimal aSh = uid != null && appShadowMap.containsKey(uid)  ? appShadowMap.get(uid).setScale(1)  : 0;
+        // ✅ FIX 4: approvedTotal from locally-computed entries (not m.approvedHours which ignores month filter)
+        Decimal aT  = aB + aNB + aSh;
+        Decimal rB  = uid != null && rejBillMap.containsKey(uid)    ? rejBillMap.get(uid).setScale(1)    : 0;
+        Decimal rNB = uid != null && rejNonBillMap.containsKey(uid) ? rejNonBillMap.get(uid).setScale(1) : 0;
+        Decimal rSh = uid != null && rejShadowMap.containsKey(uid)  ? rejShadowMap.get(uid).setScale(1)  : 0;
+        Decimal rT  = rB + rNB + rSh;
+
+        Integer submt  = uid != null && submittedMap.containsKey(uid)   ? submittedMap.get(uid)   : 0;
+        Integer appCnt = uid != null && approvedCntMap.containsKey(uid) ? approvedCntMap.get(uid) : 0;
+        Integer rejCnt = uid != null && rejectedCntMap.containsKey(uid) ? rejectedCntMap.get(uid) : 0;
+
+        // ✅ FIX 5: productivity % based on locally-approved hours / target
+        Decimal tgt    = m.targetHours > 0 ? m.targetHours : 1.0;
+        Decimal prodB  = m.targetHours > 0 ? ((aB  * 100.0) / tgt).setScale(1) : 0.0;
+        Decimal prodNB = m.targetHours > 0 ? ((aNB * 100.0) / tgt).setScale(1) : 0.0;
+        Decimal prodS  = m.targetHours > 0 ? ((aSh * 100.0) / tgt).setScale(1) : 0.0;
+        Decimal prodT  = m.targetHours > 0 ? ((aT  * 100.0) / tgt).setScale(1) : 0.0;
+
+        rows.add(new Map<String,Object>{
+            'contactId'          => cId,
+            'name'               => con != null ? con.Name           : '',
+            'employeeId'         => con != null ? con.Employee_Id__c : '',
+            'loggedBillable'     => lB,
+            'loggedNonBillable'  => lNB,
+            'loggedShadow'       => lSh,
+            'loggedTotal'        => lT,
+            'approvedBillable'   => aB,
+            'approvedNonBillable'=> aNB,
+            'approvedShadow'     => aSh,
+            'approvedTotal'      => aT,   // ✅ locally computed, not m.approvedHours
+            'rejectedBillable'   => rB,
+            'rejectedNonBillable'=> rNB,
+            'rejectedShadow'     => rSh,
+            'rejectedTotal'      => rT,
+            'submitted'          => submt,
+            'approved'           => appCnt,
+            'rejected'           => rejCnt,
+            'targetHours'        => m.targetHours,
+            'leaveHours'         => m.leaveHours,
+            'leaveDays'          => (m.leaveHours / 8.0).setScale(1),
+            'prodBillable'       => prodB,
+            'prodNonBillable'    => prodNB,
+            'prodShadow'         => prodS,
+            'productivityRate'   => prodT,  // ✅ FIX: was m.productivityPct (cross-month from service)
+            'loggedHours'        => lT,
+            'rejectedHours'      => rT
+        });
+    }
+    return rows;
+}
 
     /* ══════════════════════════════════════════════════════
        TEAM MEMBER LEAVES — drill-down panel
@@ -634,6 +902,8 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=false)
     public static List<Map<String,Object>> getTeamMemberLeaves(Id contactId, String viewType) {
+        Id userId = getUserIdForContact(contactId);
+        if (userId == null) return new List<Map<String,Object>>();
         Date today = Date.today();
         Date startDate, endDate;
 
@@ -676,9 +946,8 @@ public without sharing class TeamLeadDashboardController {
             endDate   = today;
         }
 
-        List<User> linkedUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (linkedUsers.isEmpty()) return new List<Map<String,Object>>();
-        Id empUserId = linkedUsers[0].Id;
+        Id empUserId = getUserIdForContact(contactId);
+        if (empUserId == null) return new List<Map<String,Object>>();
 
         List<Leave_Request__c> leaves = [
             SELECT Id, Name,
@@ -723,9 +992,8 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=false)
     public static List<Leave_Request__c> getLeaveRequestsUncached(Id contactId) {
-        List<User> linkedUsers = [SELECT Id FROM User WHERE ContactId = :contactId LIMIT 1];
-        if (linkedUsers.isEmpty()) return new List<Leave_Request__c>();
-        Id empUserId = linkedUsers[0].Id;
+        Id empUserId = getUserIdForContact(contactId);
+        if (empUserId == null) return new List<Leave_Request__c>();
         return [
             SELECT  Id, Name, Employee__c, Employee__r.Name, Employee_ID__c,
                     Leave_Type__c, Leave_Type__r.Name, Leave_Type_Name__c,
@@ -773,8 +1041,8 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=false)
     public static Map<String,Object> getPendingApprovalCounts(List<Id> contactIds) {
-        List<User> users = [SELECT Id FROM User WHERE ContactId IN :contactIds];
-        Set<Id> userIds = new Map<Id,User>(users).keySet();
+        List<Id> userIdsList = getUserIdsForContacts(contactIds);
+        Set<Id> userIds = new Set<Id>(userIdsList);
         if (userIds.isEmpty()) {
             return new Map<String,Object>{'leaveCount'=>0,'timesheetCount'=>0,'wfhCount'=>0};
         }
@@ -818,10 +1086,18 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=false)
     public static List<Map<String,Object>> getPendingWfhAll(List<Id> contactIds) {
-        List<User> users = [SELECT Id, ContactId FROM User WHERE ContactId IN :contactIds];
+        // We need the mapping to get initials/name later
+        List<Id> userIdsList = getUserIdsForContacts(contactIds);
+        Set<Id> userIds = new Set<Id>(userIdsList);
+
+        // Re-resolve mapping for initials
         Map<Id,Id> u2c = new Map<Id,Id>();
-        for (User u : users) { if (u.ContactId != null) u2c.put(u.Id, u.ContactId); }
-        Set<Id> userIds = u2c.keySet();
+        for (User u : [SELECT Id, ContactId FROM User WHERE Id IN :userIds AND ContactId != null]) {
+            u2c.put(u.Id, u.ContactId);
+        }
+        for (Contact c : [SELECT Id, Internal_User__c FROM Contact WHERE Id IN :contactIds AND Internal_User__c != null]) {
+            u2c.put(c.Internal_User__c, c.Id);
+        }
 
         Map<Id,Contact> conMap = new Map<Id,Contact>([
             SELECT Id, Name, Employee_Id__c FROM Contact WHERE Id IN :contactIds
@@ -868,41 +1144,57 @@ public without sharing class TeamLeadDashboardController {
         }
         return result;
     }
+@AuraEnabled
+public static void updateWfhStatus(Id attendanceId, String newStatus, String comments) {
+    try {
+        Work_from_home_Request__c wfh = [
+            SELECT Id, Manager_Approval_Status__c, Status__c, Comments__c
+            FROM Work_from_home_Request__c
+            WHERE Id = :attendanceId
+            LIMIT 1
+        ];
 
-    @AuraEnabled
-    public static String updateWfhStatus(Id attendanceId, String newStatus, String comments) {
-        try {
-            Work_from_home_Request__c rec = [
-                SELECT Id, Status__c, Comments__c,
-                       Approved_By__c, Approved_Date__c,
-                       Rejected_By__c, Rejection_Reason__c
-                FROM Work_from_home_Request__c WHERE Id = :attendanceId LIMIT 1
-            ];
-            rec.Status__c   = newStatus;
-            rec.Comments__c = String.isNotBlank(comments) ? comments : '';
-            if (newStatus == 'Approved') {
-                rec.Approved_By__c   = UserInfo.getUserId();
-                rec.Approved_Date__c = DateTime.now();
-            } else if (newStatus == 'Rejected') {
-                rec.Rejected_By__c      = UserInfo.getUserId();
-                rec.Rejection_Reason__c = String.isNotBlank(comments) ? comments : 'Rejected by manager';
-            }
-            update rec;
-            return 'SUCCESS';
-        } catch (Exception e) {
-            throw new AuraHandledException('Update failed: ' + e.getMessage());
+        if (wfh.Manager_Approval_Status__c != null
+            && wfh.Manager_Approval_Status__c != 'Pending') {
+            throw new AuraHandledException(
+                'This WFH request has already been ' +
+                wfh.Manager_Approval_Status__c.toLowerCase() +
+                '. No further action needed.'
+            );
         }
+
+        if (newStatus == 'Approved') {
+            // Delegate to processManagerDecision so the 3–5 day HR
+            // escalation logic, all three emails, and status updates
+            // are handled correctly in one place.
+            WFH_Request.processManagerDecision(attendanceId, 'Approved', comments);
+        } else {
+            // Rejection path — processManagerDecision handles it too
+            WFH_Request.processManagerDecision(attendanceId, 'Rejected', comments);
+        }
+
+    } catch (AuraHandledException ahe) {
+        throw ahe;
+    } catch (Exception e) {
+        throw new AuraHandledException('Failed to update WFH status: ' + e.getMessage());
     }
+}
 
     /* ══════════════════════════════════════════════════════
        ALL PENDING LEAVE REQUESTS — for Pending Approvals view
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=false)
     public static List<Map<String,Object>> getPendingLeaveAll(List<Id> contactIds) {
-        List<User> users = [SELECT Id, ContactId FROM User WHERE ContactId IN :contactIds];
+        List<Id> userIdsList = getUserIdsForContacts(contactIds);
+        Set<Id> userIds = new Set<Id>(userIdsList);
+        
         Map<Id,Id> u2c = new Map<Id,Id>();
-        for (User u : users) { if (u.ContactId != null) u2c.put(u.Id, u.ContactId); }
-        Set<Id> userIds = u2c.keySet();
+        for (User u : [SELECT Id, ContactId FROM User WHERE Id IN :userIds AND ContactId != null]) {
+            u2c.put(u.Id, u.ContactId);
+        }
+        for (Contact c : [SELECT Id, Internal_User__c FROM Contact WHERE Id IN :contactIds AND Internal_User__c != null]) {
+            u2c.put(c.Internal_User__c, c.Id);
+        }
 
         Map<Id,Contact> conMap = new Map<Id,Contact>([
             SELECT Id, Name, Employee_Id__c FROM Contact WHERE Id IN :contactIds
@@ -957,10 +1249,16 @@ public without sharing class TeamLeadDashboardController {
     ══════════════════════════════════════════════════════ */
     @AuraEnabled(cacheable=false)
     public static List<Map<String,Object>> getPendingTimesheetAll(List<Id> contactIds) {
-        List<User> users = [SELECT Id, ContactId FROM User WHERE ContactId IN :contactIds];
+        List<Id> userIdsList = getUserIdsForContacts(contactIds);
+        Set<Id> userIds = new Set<Id>(userIdsList);
+        
         Map<Id,Id> u2c = new Map<Id,Id>();
-        for (User u : users) { if (u.ContactId != null) u2c.put(u.Id, u.ContactId); }
-        Set<Id> userIds = u2c.keySet();
+        for (User u : [SELECT Id, ContactId FROM User WHERE Id IN :userIds AND ContactId != null]) {
+            u2c.put(u.Id, u.ContactId);
+        }
+        for (Contact c : [SELECT Id, Internal_User__c FROM Contact WHERE Id IN :contactIds AND Internal_User__c != null]) {
+            u2c.put(c.Internal_User__c, c.Id);
+        }
 
         Map<Id,Contact> conMap = new Map<Id,Contact>([
             SELECT Id, Name, Employee_Id__c FROM Contact WHERE Id IN :contactIds
@@ -982,7 +1280,7 @@ public without sharing class TeamLeadDashboardController {
         List<TimesheetEntry__c> entries = [
             SELECT  Id, Date__c, Start_Time__c, End_Time__c,
                     Regular_Hours__c, Overtime_Hours__c, Total_Hours__c,
-                    Project__r.Name, Tasks__c, Billing_Status__c,
+                    Project__r.Name, Tasks__c, Description__c, Billing_Status__c,
                     Status__c, Approval_Status__c, Timesheet__c
             FROM TimesheetEntry__c
             WHERE Timesheet__c IN :sheet2user.keySet()
@@ -1004,6 +1302,7 @@ public without sharing class TeamLeadDashboardController {
                 for (String p : parts) { if (String.isNotBlank(p)) initials += p.substring(0,1).toUpperCase(); }
                 if (initials.length() > 2) initials = initials.substring(0,2);
             }
+            String taskVal = String.isNotBlank(e.Tasks__c) ? e.Tasks__c : (String.isNotBlank(e.Description__c) ? e.Description__c : '—');
             result.add(new Map<String,Object>{
                 'id'             => e.Id,
                 'timesheetId'    => e.Timesheet__c,
@@ -1014,7 +1313,8 @@ public without sharing class TeamLeadDashboardController {
                 'overtimeHours'  => e.Overtime_Hours__c,
                 'totalHours'     => e.Total_Hours__c,
                 'projectName'    => e.Project__r != null ? e.Project__r.Name : null,
-                'task'           => e.Tasks__c,
+                'task'           => taskVal,
+                'Tasks__c'       => taskVal,
                 'billingStatus'  => e.Billing_Status__c,
                 'status'         => e.Status__c,
                 'approvalStatus' => e.Approval_Status__c,
@@ -1026,40 +1326,125 @@ public without sharing class TeamLeadDashboardController {
         return result;
     }
 
-    /* ══════════════════════════════════════════════════════
-       UPDATE TIMESHEET ENTRY STATUS
-    ══════════════════════════════════════════════════════ */
-    @AuraEnabled
-    public static String updateTimesheetStatus(Id timesheetEntryId, String newStatus, String comments) {
-        try {
-            TimesheetEntry__c entry = [
-                SELECT Id, Approval_Status__c, Approved_By__c, Approved_Date__c,
-                       Approver_Comments__c
-                FROM TimesheetEntry__c WHERE Id = :timesheetEntryId LIMIT 1
-            ];
-            entry.Approval_Status__c   = newStatus;
-            entry.Approver_Comments__c = String.isNotBlank(comments) ? comments : '';
-            if (newStatus == 'Approved') {
-                entry.Approved_By__c   = UserInfo.getUserId();
-                entry.Approved_Date__c = DateTime.now();
-            }
-            update entry;
-            return 'SUCCESS';
-        } catch (Exception e) {
-            throw new AuraHandledException('Update failed: ' + e.getMessage());
+@AuraEnabled
+public static void updateTimesheetStatus(Id recordId, String status, String comment) {
+    try {
+        if(recordId == null) {
+            throw new AuraHandledException('Invalid record Id');
         }
-    }
 
-    /* ══════════════════════════════════════════════════════
-       IS CURRENT USER A MANAGER?
-       Fixed: uses EffectiveUserResolver so community users
-       are correctly identified as managers.
-    ══════════════════════════════════════════════════════ */
+        TimesheetEntry__c te = [
+            SELECT Id, Approval_Status__c, Approver_Comments__c
+            FROM TimesheetEntry__c
+            WHERE Id = :recordId
+            LIMIT 1
+        ];
+
+        // Allow approve without comment
+        if(status == 'Rejected' && String.isBlank(comment)) {
+            throw new AuraHandledException('Comment is required for rejection');
+        }
+
+        te.Approval_Status__c = status;
+
+        // Only set comment if provided
+        if(!String.isBlank(comment)) {
+            te.Approver_Comments__c = comment;
+        }
+
+        update te;
+
+    } catch (Exception e) {
+        throw new AuraHandledException(e.getMessage());
+    }
+}
+
     @AuraEnabled(cacheable=true)
     public static Boolean isCurrentUserManager() {
         Id effectiveId = resolveEffectiveUserId();
         return new TeamMemberFetcher().fetch(effectiveId).size() > 0;
     }
+
+ 
+@AuraEnabled
+public static void sendApprovalEmail(
+    Id     recordId,
+    String recordType,
+    String decision,
+    String subject,
+    String body,
+    String comments
+) {
+    // ✅ NEVER throw from this method — email is non-fatal
+    try {
+        Id employeeUserId;
+
+        if (recordType == 'leave') {
+            List<Leave_Request__c> lr = [
+                SELECT Employee__c FROM Leave_Request__c 
+                WHERE Id = :recordId LIMIT 1
+            ];
+            if (!lr.isEmpty()) employeeUserId = lr[0].Employee__c;
+
+        } else if (recordType == 'timesheet') {
+            List<TimesheetEntry__c> te = [
+                SELECT Timesheet__r.Employee__c FROM TimesheetEntry__c 
+                WHERE Id = :recordId LIMIT 1
+            ];
+            if (!te.isEmpty()) employeeUserId = te[0].Timesheet__r.Employee__c;
+
+        } else if (recordType == 'wfh') {
+            List<Work_from_home_Request__c> wfh = [
+                SELECT Employee__c FROM Work_from_home_Request__c 
+                WHERE Id = :recordId LIMIT 1
+            ];
+            if (!wfh.isEmpty()) employeeUserId = wfh[0].Employee__c;
+        }
+
+        if (employeeUserId == null) return; // ✅ Silent skip
+
+        List<User> empList = [
+            SELECT Email, Name FROM User WHERE Id = :employeeUserId LIMIT 1
+        ];
+        if (empList.isEmpty() || String.isBlank(empList[0].Email)) return; // ✅ Silent skip
+
+        String finalBody = String.isNotBlank(body) ? body : '';
+        if (String.isNotBlank(comments)) {
+            finalBody += '\n\n--- Manager Comments ---\n' + comments;
+        }
+        if (String.isBlank(finalBody)) return; // ✅ Nothing to send
+
+        Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
+        mail.setToAddresses(new List<String>{ empList[0].Email });
+        mail.setSubject(
+            String.isNotBlank(subject) 
+                ? subject 
+                : 'Your ' + recordType + ' request has been ' + decision
+        );
+        mail.setPlainTextBody(finalBody);
+        mail.setSaveAsActivity(false);
+
+        // ✅ Safe org-wide email lookup
+        try {
+            List<OrgWideEmailAddress> owea = [
+                SELECT Id FROM OrgWideEmailAddress 
+                WHERE IsAllowAllProfiles = true LIMIT 1
+            ];
+            if (!owea.isEmpty()) {
+                mail.setOrgWideEmailAddressId(owea[0].Id);
+            }
+        } catch (Exception emailEx) {
+            System.debug('OrgWide email lookup failed: ' + emailEx.getMessage());
+        }
+
+        Messaging.sendEmail(new List<Messaging.SingleEmailMessage>{ mail });
+
+    } catch (Exception e) {
+        // ✅ Log but NEVER re-throw — email failure must not break approval flow
+        System.debug('sendApprovalEmail failed silently: ' + e.getMessage());
+    }
+}
+ 
 
     // ── Result Wrapper ──
     public class ProjectAssignResult {

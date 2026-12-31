@@ -126,18 +126,23 @@ export default class TeamLeadDashboard extends LightningElement {
                 // attach related entries
                 entries:         entries
                     .filter(e => e.Timesheet__c === r.Id)
-                    .map(e => ({
-                        ...e,
-                        displayDate:   this._fmtDate(e.Date__c),
-                        displayStart:  e.Start_Time__c ? this._fmtTime(e.Start_Time__c) : '—',
-                        displayEnd:    e.End_Time__c   ? this._fmtTime(e.End_Time__c)   : '—',
-                        regularHrs:    e.Regular_Hours__c  ? `${e.Regular_Hours__c}h`  : '—',
-                        overtimeHrs:   e.Overtime_Hours__c ? `${e.Overtime_Hours__c}h` : '—',
-                        totalHrs:      e.Total_Hours__c    ? `${e.Total_Hours__c}h`    : '—',
-                        projectName:   e.Project__r?.Name || e.Project__c || '—',
-                        statusBadge:   `status-badge status-${(e.Status__c || '').toLowerCase()}`,
-                        approvalBadge: `status-badge status-${(e.Approval_Status__c || '').toLowerCase().replace(/\s+/g, '_')}`,
-                    })),
+                    .map(e => {
+                        const taskVal = e.Tasks__c || e.Description__c || '—';
+                        return {
+                            ...e,
+                            Tasks__c:      taskVal,
+                            taskName:      taskVal,
+                            displayDate:   this._fmtDate(e.Date__c),
+                            displayStart:  e.Start_Time__c ? this._fmtTime(e.Start_Time__c) : '—',
+                            displayEnd:    e.End_Time__c   ? this._fmtTime(e.End_Time__c)   : '—',
+                            regularHrs:    e.Regular_Hours__c  ? `${e.Regular_Hours__c}h`  : '—',
+                            overtimeHrs:   e.Overtime_Hours__c ? `${e.Overtime_Hours__c}h` : '—',
+                            totalHrs:      e.Total_Hours__c    ? `${e.Total_Hours__c}h`    : '—',
+                            projectName:   e.Project__r?.Name || e.Project__c || '—',
+                            statusBadge:   `status-badge status-${(e.Status__c || '').toLowerCase()}`,
+                            approvalBadge: `status-badge status-${(e.Approval_Status__c || '').toLowerCase().replace(/\s+/g, '_')}`,
+                        };
+                    }),
                 isExpanded: false,
             }));
 

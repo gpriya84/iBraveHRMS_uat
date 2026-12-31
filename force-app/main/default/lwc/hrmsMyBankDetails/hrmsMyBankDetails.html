@@ -1,0 +1,279 @@
+<template>
+    <div class="bank-portal-wrap">
+        <div class="header-row slds-grid slds-grid_vertical-align-center slds-m-bottom_medium">
+            <div class="slds-col">
+                <h2 class="slds-text-heading_medium slds-m-bottom_xx-small">
+                    <lightning-icon icon-name="standard:account" size="small" class="slds-m-right_x-small"></lightning-icon>
+                    My Salary Bank Details
+                </h2>
+                <p class="slds-text-body_small slds-text-color_weak">
+                    Your active primary account receives monthly salary payouts. Account updates (e.g., switching to Corporate HDFC Salary Account) require HR approval before taking effect.
+                </p>
+            </div>
+            <div class="slds-col slds-no-flex">
+                <lightning-button
+                    label="Update / Add Bank Account"
+                    icon-name="utility:add"
+                    variant="brand"
+                    onclick={handleOpenModal}
+                    disabled={hasPendingRequest}>
+                </lightning-button>
+            </div>
+        </div>
+
+        <template if:true={isLoading}>
+            <lightning-spinner alternative-text="Loading bank details..." size="medium"></lightning-spinner>
+        </template>
+
+        <template if:true={pageBanner.message}>
+            <div class={pageBannerClass} role="alert">
+                <lightning-icon icon-name={pageBannerIcon} size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                <span class="banner-text"><strong>{pageBanner.title}:</strong> {pageBanner.message}</span>
+                <button type="button" class="banner-close" title="Dismiss" onclick={handleDismissPageBanner}>&times;</button>
+            </div>
+        </template>
+
+        <template if:true={hasPendingRequest}>
+            <div class="pending-banner slds-m-bottom_medium">
+                <lightning-icon icon-name="utility:clock" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                <span>You have a bank account update request <strong>Pending Verification</strong> by HR. Your existing active account remains unchanged until approved.</span>
+            </div>
+        </template>
+
+        <!-- Active Primary Account Hero Card -->
+        <template if:true={hasActiveAccount}>
+            <div class="active-card slds-m-bottom_large">
+                <div class="active-card-top">
+                    <div>
+                        <span class="active-pill">ACTIVE PAYROLL ACCOUNT</span>
+                        <h3 class="bank-title">{activeAccount.bankName}</h3>
+                        <p class="bank-sub">{activeAccount.branchName} &bull; {activeAccount.accountType}</p>
+                    </div>
+                    <div class="acct-mask-box">
+                        <span class="acct-label">Account Number (Masked)</span>
+                        <span class="acct-value">{activeAccount.maskedAccountNumber}</span>
+                    </div>
+                </div>
+                <div class="active-meta-grid">
+                    <div><span class="meta-lbl">Account Holder</span><div class="meta-val">{activeAccount.accountHolderName}</div></div>
+                    <div><span class="meta-lbl">IFSC Code</span><div class="meta-val">{activeAccount.ifscCode}</div></div>
+                    <div><span class="meta-lbl">Status</span><div class="meta-val">{activeAccount.status}</div></div>
+                </div>
+            </div>
+        </template>
+
+        <template if:false={hasActiveAccount}>
+            <div class="empty-card slds-m-bottom_large">
+                <p>No active primary salary bank account is linked yet. Submit your bank details for HR verification.</p>
+            </div>
+        </template>
+
+        <!-- History Table -->
+        <div class="history-card">
+            <h3 class="slds-text-heading_small slds-m-bottom_small">Bank Account Records &amp; Change Requests</h3>
+            <template if:true={hasHistory}>
+                <div class="table-scroll">
+                    <table class="slds-table slds-table_cell-buffer slds-table_bordered">
+                        <thead>
+                            <tr>
+                                <th>Bank Name</th>
+                                <th>Account Number</th>
+                                <th>IFSC</th>
+                                <th>Type</th>
+                                <th>Status</th>
+                                <th>Remarks</th>
+                                <th>Proofs</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template for:each={historyRows} for:item="row">
+                                <tr key={row.id}>
+                                    <td>
+                                        <div class="slds-text-title_bold">{row.bankName}</div>
+                                        <div class="slds-text-body_small slds-text-color_weak">{row.branchName}</div>
+                                    </td>
+                                    <td><code>{row.maskedAccountNumber}</code></td>
+                                    <td>{row.ifscCode}</td>
+                                    <td>{row.accountType}</td>
+                                    <td>
+                                        <span class={row.statusBadgeClass}>{row.statusLabel}</span>
+                                    </td>
+                                    <td class="wrap-cell">{row.remarks}</td>
+                                    <td>
+                                        <template for:each={row.proofFiles} for:item="pf">
+                                            <div key={pf.contentDocumentId}>
+                                                <button
+                                                    type="button"
+                                                    class="proof-link-btn"
+                                                    data-bank-id={row.id}
+                                                    data-doc-id={pf.contentDocumentId}
+                                                    onclick={handlePreviewProof}>
+                                                    <lightning-icon icon-name="utility:preview" size="xx-small" class="slds-m-right_xx-small"></lightning-icon>
+                                                    {pf.title}
+                                                </button>
+                                            </div>
+                                        </template>
+                                    </td>
+                                    <td class="action-cell">
+                                        <template if:true={row.canEdit}>
+                                            <div class="action-btn-row">
+                                                <lightning-button
+                                                    label="Edit"
+                                                    icon-name="utility:edit"
+                                                    variant="neutral"
+                                                    data-id={row.id}
+                                                    onclick={handleEditPending}>
+                                                </lightning-button>
+                                                <lightning-button
+                                                    label="Cancel"
+                                                    variant="destructive-text"
+                                                    data-id={row.id}
+                                                    onclick={handleCancelPending}>
+                                                </lightning-button>
+                                            </div>
+                                        </template>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </template>
+            <template if:false={hasHistory}>
+                <p class="slds-text-color_weak">No bank records found.</p>
+            </template>
+        </div>
+
+        <!-- Submit / Edit Bank Change Modal -->
+        <template if:true={showModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open bank-modal">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <h2 class="slds-modal__title">{modalTitle}</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium modal-scroll-body">
+                        <template if:true={modalAlert.message}>
+                            <div class={modalAlertClass} role="alert">
+                                <lightning-icon icon-name={modalAlertIcon} size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                                <span class="banner-text"><strong>{modalAlert.title}:</strong> {modalAlert.message}</span>
+                                <button type="button" class="banner-close" title="Dismiss" onclick={handleDismissModalAlert}>&times;</button>
+                            </div>
+                        </template>
+                        <template if:true={isEditMode}>
+                            <div class="edit-info-note slds-m-bottom_small">
+                                Editing pending request for <strong>{editingMaskedAccount}</strong>. Upload your missed proof or update details below. Leave Account Number blank to keep the existing account number unchanged.
+                            </div>
+                        </template>
+                        <div class="slds-grid slds-wrap slds-gutters">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <lightning-input label="Account Holder Name" value={form.accountHolderName} data-field="accountHolderName" onchange={handleInput} required></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <lightning-input label="Bank Name (e.g., HDFC Bank)" value={form.bankName} data-field="bankName" onchange={handleInput} required></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <lightning-input label="Account Number" value={form.accountNumber} data-field="accountNumber" placeholder={accountNumberPlaceholder} onchange={handleInput} required={isAccountRequired}></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <lightning-input label="Confirm Account Number" value={form.confirmAccountNumber} data-field="confirmAccountNumber" placeholder={confirmAccountPlaceholder} onchange={handleInput} required={isAccountRequired}></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <lightning-input label="IFSC Code (e.g., HDFC0001234)" value={form.ifscCode} data-field="ifscCode" onchange={handleInput} required></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <lightning-combobox label="Account Type" value={form.accountType} options={accountTypeOptions} data-field="accountType" onchange={handleInput}></lightning-combobox>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+                                <lightning-input label="Branch Name" value={form.branchName} data-field="branchName" onchange={handleInput}></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-m-bottom_small">
+                                <lightning-textarea label="Reason / Note (e.g., New Corporate HDFC Salary Account)" value={form.remarks} data-field="remarks" onchange={handleInput}></lightning-textarea>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1">
+                                <template if:true={hasExistingProofs}>
+                                    <div class="existing-proofs-box slds-m-bottom_x-small">
+                                        <span class="proof-lbl">Already Uploaded Proofs:</span>
+                                        <template for:each={existingProofFiles} for:item="ep">
+                                            <button
+                                                key={ep.contentDocumentId}
+                                                type="button"
+                                                class="proof-chip"
+                                                data-bank-id={editingBankId}
+                                                data-doc-id={ep.contentDocumentId}
+                                                onclick={handlePreviewProof}>
+                                                {ep.title}
+                                            </button>
+                                        </template>
+                                    </div>
+                                </template>
+                                <label class="slds-form-element__label">Upload Passbook / Cancelled Cheque Proof (Optional, Max 3 MB)</label>
+                                <input type="file"
+                                    accept=".pdf,.png,.jpg,.jpeg"
+                                    onchange={handleFileSelect}
+                                    class="slds-input" />
+                                <template if:true={proofFileName}>
+                                    <div class="slds-m-top_x-small slds-text-body_small slds-text-color_success">
+                                        Attached: {proofFileName}
+                                        <lightning-button-icon icon-name="utility:close" size="x-small" alternative-text="Remove file" onclick={handleRemoveFile} class="slds-m-left_x-small"></lightning-button-icon>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </div>
+                    <footer class="slds-modal__footer modal-footer-flex">
+                        <div class="footer-alert-slot">
+                            <template if:true={modalAlert.message}>
+                                <span class="footer-error-text">{modalAlert.message}</span>
+                            </template>
+                        </div>
+                        <div class="footer-btn-group">
+                            <lightning-button label="Cancel" onclick={handleCloseModal} class="slds-m-right_x-small"></lightning-button>
+                            <lightning-button label={submitButtonLabel} variant="brand" onclick={handleSubmit} disabled={isLoading}></lightning-button>
+                        </div>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open bank-backdrop"></div>
+        </template>
+
+        <!-- In-Portal Proof Preview Modal (avoids broken /sfc/ Experience Cloud URLs) -->
+        <template if:true={showPreviewModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_large preview-modal">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header preview-header">
+                        <h2 class="slds-modal__title">{previewFile.title}</h2>
+                        <lightning-button-icon
+                            icon-name="utility:close"
+                            alternative-text="Close Preview"
+                            title="Close"
+                            onclick={handleClosePreview}>
+                        </lightning-button-icon>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium preview-body">
+                        <template if:true={previewFile.isImage}>
+                            <img src={previewDataUrl} alt={previewFile.title} class="preview-image" />
+                        </template>
+                        <template if:true={previewFile.isPdf}>
+                            <iframe src={previewBlobUrl} title={previewFile.title} class="preview-pdf-frame"></iframe>
+                            <p class="slds-text-body_small slds-text-color_weak slds-m-top_x-small slds-text-align_center">
+                                If your browser does not display inline PDF previews, click <strong>Download Copy</strong> below to view it.
+                            </p>
+                        </template>
+                        <template if:true={previewIsOther}>
+                            <div class="slds-p-around_large slds-text-align_center">
+                                <p class="slds-m-bottom_small">Inline preview is not available for this file type (<code>.{previewFile.fileExtension}</code>).</p>
+                                <lightning-button label="Download File" icon-name="utility:download" variant="brand" onclick={handleDownloadPreview}></lightning-button>
+                            </div>
+                        </template>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Download Copy" icon-name="utility:download" onclick={handleDownloadPreview} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Close" variant="brand" onclick={handleClosePreview}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open preview-backdrop"></div>
+        </template>
+    </div>
+</template>

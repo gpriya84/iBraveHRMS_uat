@@ -459,3 +459,18 @@
         font-size: 0.9375rem;
     }
 }
+
+.actions-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.actions-group-locked {
+    cursor: not-allowed;
+}
+
+.actions-group-locked lightning-button-icon {
+    opacity: 0.42;
+    pointer-events: none;
+}

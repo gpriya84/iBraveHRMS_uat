@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>TN 2026-27 Slab 6</label>
+    <protected>false</protected>
+    <values><field>State__c</field><value xsi:type="xsd:string">Tamil Nadu</value></values>
+    <values><field>Financial_Year__c</field><value xsi:type="xsd:string">2026-27</value></values>
+    <values><field>Slab_From__c</field><value xsi:type="xsd:double">12501</value></values>
+    <values><field>Slab_To__c</field><value xsi:nil="true"/></values>
+    <values><field>PT_Monthly__c</field><value xsi:type="xsd:double">208.33</value></values>
+    <values><field>PT_Annual__c</field><value xsi:type="xsd:double">2500</value></values>
+    <values><field>Applies_To__c</field><value xsi:type="xsd:string">All</value></values>
+</CustomMetadata>

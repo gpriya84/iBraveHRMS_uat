@@ -25,13 +25,18 @@ public Boolean recordNotFound {get;set;}
 
     public String successMessage {get;set;}
     public String errorMessage {get;set;}
+    public Boolean isAuthorizedApprover {get;set;}
+    public Boolean isSelfAttempt {get;set;}
+    @TestVisible private static Boolean forceGuestModeForTest = false;
 
 
 
     private Employee_Attendance__c attendance;
 
     public ODApprovalController(){
-recordNotFound = false;
+        recordNotFound = false;
+        isAuthorizedApprover = false;
+        isSelfAttempt = false;
 
         recordId = ApexPages.currentPage().getParameters().get('id');
 
@@ -45,7 +50,9 @@ recordNotFound = false;
             attendance = [
                 SELECT Id,
                        Name,
+                       Employee_Name__c,
                        Employee_Name__r.Name,
+                       Employee_Name__r.ManagerId,
                        Date__c,
                        Work_Location__c,
                        Check_In_Time__c,
@@ -58,6 +65,47 @@ recordNotFound = false;
                 WHERE Id = :recordId
                 LIMIT 1
             ];
+
+            // Security 1: Always block self-approval by the submitting employee
+            Id currentUserId = UserInfo.getUserId();
+            if (currentUserId != null && attendance.Employee_Name__c == currentUserId) {
+                isSelfAttempt = true;
+                isAuthorizedApprover = false;
+                errorMessage = 'You cannot approve or reject your own OD request. Only your Manager or Admin can take action.';
+            } else if (UserInfo.getUserType() == 'Guest' || (Test.isRunningTest() && forceGuestModeForTest)) {
+                // Security 2: Public Site access MUST present a valid HMAC Manager/Admin signature
+                String sigParam = ApexPages.currentPage().getParameters().get('sig');
+                String approverParam = ApexPages.currentPage().getParameters().get('approver');
+                String empParam = ApexPages.currentPage().getParameters().get('emp');
+
+                if (String.isNotBlank(empParam) && String.isBlank(sigParam)) {
+                    isAuthorizedApprover = false;
+                    errorMessage = 'Unauthorized approval link. Self-approval or unsigned employee links are disabled.';
+                } else {
+                    Id parsedApprover = null;
+                    if (String.isNotBlank(approverParam)) {
+                        try { parsedApprover = Id.valueOf(approverParam); } catch (Exception ignore) {}
+                    }
+                    if (parsedApprover != null && parsedApprover == attendance.Employee_Name__c) {
+                        isAuthorizedApprover = false;
+                        isSelfAttempt = true;
+                        errorMessage = 'You cannot approve or reject your own OD request.';
+                    } else {
+                        String expectedSig = NewController.generateODApprovalSignature(attendance.Id, parsedApprover);
+                        String expectedMgrSig = NewController.generateODApprovalSignature(attendance.Id, attendance.Employee_Name__r.ManagerId);
+                        String expectedFallbackSig = NewController.generateODApprovalSignature(attendance.Id, null);
+                        if (String.isNotBlank(sigParam) && (sigParam == expectedSig || sigParam == expectedMgrSig || sigParam == expectedFallbackSig)) {
+                            isAuthorizedApprover = true;
+                        } else {
+                            isAuthorizedApprover = false;
+                            errorMessage = 'Invalid or unauthorized OD approval link. Please use the official Manager approval email link.';
+                        }
+                    }
+                }
+            } else {
+                // Logged-in Salesforce user (Manager / HR / Admin, and not the submitting employee)
+                isAuthorizedApprover = true;
+            }
 
             recordName = attendance.Name;
             employeeName = attendance.Employee_Name__r.Name;
@@ -95,11 +143,14 @@ recordNotFound = false;
     }
 
     public PageReference approveOD(){
-// ✅ ADD THIS BLOCK (FIRST LINE)
-    if(attendance == null){
-        errorMessage = 'Record not found.';
-        return null;
-    }
+        if(attendance == null){
+            errorMessage = 'Record not found.';
+            return null;
+        }
+        if (!isAuthorizedApprover || isSelfAttempt || UserInfo.getUserId() == attendance.Employee_Name__c) {
+            errorMessage = 'Unauthorized: You cannot approve your own OD request or use an unsigned approval link.';
+            return null;
+        }
 
         try{
 
@@ -120,11 +171,14 @@ recordNotFound = false;
     }
 
     public PageReference rejectOD(){
-// ✅ ADD THIS BLOCK (FIRST LINE)
-    if(attendance == null){
-        errorMessage = 'Record not found.';
-        return null;
-    }
+        if(attendance == null){
+            errorMessage = 'Record not found.';
+            return null;
+        }
+        if (!isAuthorizedApprover || isSelfAttempt || UserInfo.getUserId() == attendance.Employee_Name__c) {
+            errorMessage = 'Unauthorized: You cannot reject your own OD request or use an unsigned approval link.';
+            return null;
+        }
 
         if(String.isBlank(managerComments)){
             errorMessage = 'Comments are required for rejection.';

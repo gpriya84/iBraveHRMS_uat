@@ -492,7 +492,7 @@
                 </apex:outputPanel>
 
                 <apex:outputPanel rendered="{!AND(isManagerLevel, isTwoLevelApproval)}">
-                    <apex:commandButton value="✔ Approve &amp; Forward to HR"
+                    <apex:commandButton value="✔ Approve and Forward to HR"
                         action="{!approve}"
                         styleClass="btn btn-approve"
                         reRender="mainForm"/>

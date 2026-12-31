@@ -1,5 +1,11 @@
 import { LightningElement, track, api, wire } from 'lwc';
 
+const LOCKED_APPROVAL_STATUSES = new Set([
+    'Submitted',
+    'WH Entry - Requested',
+    'Approved',
+    'WH Entry - Approved'
+]);
 
 export default class TimesheetEntryList extends LightningElement {
     @api entries = [];
@@ -14,8 +20,20 @@ export default class TimesheetEntryList extends LightningElement {
     // Slice entries for current page
     get paginatedEntries() {
         const start = (this.currentPage - 1) * this.pageSize;
-        return this.entries.slice(start, start + this.pageSize);
-
+        const lockedMsg = 'Submitted/Approved entries cannot be modified';
+        return this.entries.slice(start, start + this.pageSize).map(entry => {
+            const isLocked = typeof entry.isLocked === 'boolean'
+                ? entry.isLocked
+                : LOCKED_APPROVAL_STATUSES.has(entry.approvalStatus || 'Draft');
+            return {
+                ...entry,
+                isLocked,
+                actionsGroupClass: isLocked ? 'actions-group actions-group-locked' : 'actions-group',
+                lockedTooltip: isLocked ? lockedMsg : '',
+                editTitle: isLocked ? lockedMsg : 'Edit Entry',
+                deleteTitle: isLocked ? lockedMsg : 'Delete Entry'
+            };
+        });
     }
 
     // Getters for pagination button disabled state
@@ -42,9 +60,9 @@ export default class TimesheetEntryList extends LightningElement {
     }
 
     editEntry(event) {
-        const entryId = event.target.dataset.id;
+        const entryId = (event.currentTarget && event.currentTarget.dataset.id) || event.target.dataset.id;
         const entry = this.entries.find(e => e.id === entryId);
-        if (entry) {
+        if (entry && !LOCKED_APPROVAL_STATUSES.has(entry.approvalStatus || 'Draft')) {
             // Create a complete entry object with all necessary fields
             const entryToEdit = {
                 Id: entry.id,
@@ -76,7 +94,11 @@ export default class TimesheetEntryList extends LightningElement {
     }
 
     deleteEntry(event) {
-        const entryId = event.target.dataset.id;
+        const entryId = (event.currentTarget && event.currentTarget.dataset.id) || event.target.dataset.id;
+        const entry = this.entries.find(e => e.id === entryId);
+        if (!entry || LOCKED_APPROVAL_STATUSES.has(entry.approvalStatus || 'Draft')) {
+            return;
+        }
         this.dispatchEvent(new CustomEvent('refreshentries', {
             detail: { entryId },
             bubbles: true,

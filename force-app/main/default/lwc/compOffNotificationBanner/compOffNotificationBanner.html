@@ -1,0 +1,98 @@
+<template>
+    <template if:true={hasEligibleRequests}>
+        <div class="comp-off-banner">
+            <template for:each={eligibleRequests} for:item="req">
+                <div key={req.Id} class="banner-item">
+                    <div class="banner-left">
+                        <lightning-icon
+                            icon-name="utility:notification"
+                            size="small"
+                            class="banner-icon">
+                        </lightning-icon>
+                        <div class="banner-text">
+                            <span class="banner-title">
+                                You worked on {req.formattedDate}
+                                <template if:true={req.Holiday_Name__c}>
+                                    ({req.Holiday_Name__c})
+                                </template>
+                                <template if:false={req.Holiday_Name__c}>
+                                    (Weekend)
+                                </template>
+                                — Apply for Comp Off
+                            </span>
+                            <span class="banner-sub">
+                                Expires on {req.formattedExpiry} · {req.Day_Type__c}
+                            </span>
+                        </div>
+                    </div>
+                    <lightning-button
+                        label="Apply Comp Off"
+                        variant="brand"
+                        size="small"
+                        data-id={req.Id}
+                        onclick={handleApply}>
+                    </lightning-button>
+                </div>
+            </template>
+        </div>
+    </template>
+
+    <!-- Apply Modal -->
+    <template if:true={showModal}>
+        <section role="dialog" class="slds-modal slds-fade-in-open">
+            <div class="slds-modal__container">
+                <header class="slds-modal__header">
+                    <button
+                        class="slds-button slds-button_icon slds-modal__close"
+                        onclick={closeModal}>
+                        <lightning-icon icon-name="utility:close" size="small" alternative-text="Close"></lightning-icon>
+                    </button>
+                    <h2 class="slds-modal__title">Apply for Comp Off</h2>
+                </header>
+                <div class="slds-modal__content slds-p-around_medium">
+                    <p class="slds-m-bottom_small">
+                        <strong>Worked Date:</strong> {selectedRequest.formattedDate}
+                    </p>
+                    <template if:true={selectedRequest.Holiday_Name__c}>
+                        <p class="slds-m-bottom_small">
+                            <strong>Holiday:</strong> {selectedRequest.Holiday_Name__c}
+                        </p>
+                    </template>
+                    <p class="slds-m-bottom_medium">
+                        <strong>Expires:</strong> {selectedRequest.formattedExpiry}
+                    </p>
+
+                    <lightning-radio-group
+                        name="compType"
+                        label="Comp Off Type"
+                        options={compTypeOptions}
+                        value={selectedCompType}
+                        onchange={handleCompTypeChange}
+                        type="button"
+                        required>
+                    </lightning-radio-group>
+
+                    <div class="slds-m-top_medium">
+                        <lightning-textarea
+                            name="notes"
+                            label="Notes (Optional)"
+                            value={notes}
+                            onchange={handleNotesChange}
+                            max-length="500">
+                        </lightning-textarea>
+                    </div>
+                </div>
+                <footer class="slds-modal__footer">
+                    <lightning-button label="Cancel" onclick={closeModal}></lightning-button>
+                    <lightning-button
+                        variant="brand"
+                        label="Submit Request"
+                        onclick={confirmSubmit}
+                        disabled={isSubmitting}>
+                    </lightning-button>
+                </footer>
+            </div>
+        </section>
+        <div class="slds-backdrop slds-backdrop_open"></div>
+    </template>
+</template>

@@ -713,3 +713,34 @@
     color: #3e3e3c;
     line-height: 1.5;
 }
+.comments-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 180px;
+}
+
+.comments-preview {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 13px;
+    line-height: 1.4;
+    color: #3e3e3c;
+}
+
+.read-more-btn {
+    background: none;
+    border: none;
+    color: #0176d3;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0;
+    text-align: left;
+    text-decoration: underline;
+}
+
+.read-more-btn:hover {
+    color: #014486;
+}

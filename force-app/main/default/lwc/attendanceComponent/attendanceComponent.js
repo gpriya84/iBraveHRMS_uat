@@ -29,6 +29,7 @@ import autoCheckOut from '@salesforce/apex/AttendanceViewController.autoCheckOut
 import checkYesterdayAttendance from '@salesforce/apex/AttendanceViewController.checkYesterdayAttendance';
 import createODAttendance from '@salesforce/apex/NewController.createODAttendance';
 import checkEmployeeWFHRequest from '@salesforce/apex/WFH_Request.checkEmployeeWFHRequest';
+import checkWeekendHolidayWorkPermission from '@salesforce/apex/AttendanceViewController.checkWeekendHolidayWorkPermission';
 
 const USER_FIELDS = [NAME_FIELD, EMAIL_FIELD, PROFILE_NAME_FIELD, MANAGER_FIELD];
 
@@ -415,6 +416,7 @@ async checkYesterdayAttendance() {
     }
 }
 
+
 handleOpenODModal() {
     this.showODModal = true;
     this.odReason = '';
@@ -492,7 +494,9 @@ get isODSubmitDisabled() {
         || !this.odReason || this.odReason.trim().length < 20
         || !this.odCheckInTime
         || !this.odCheckOutTime
-        || this.isSubmittingOD;
+        || this.isSubmittingOD
+        || this.odCheckOutTime <= this.odCheckInTime; // ✅ ADD THIS LINE
+
 
     if (this.odSelectedWorkLocation === 'Work from Office') {
         return base || !this.odSelectedBranchId;
@@ -517,7 +521,12 @@ get odCheckOutTimeFormatted() {
     const h12 = hour % 12 || 12;
     return `${h12}:${m} ${ampm}`;
 }
-
+get odTimeValidationError() {
+    if (this.odCheckInTime && this.odCheckOutTime && this.odCheckOutTime <= this.odCheckInTime) {
+        return 'Check-out time must be later than check-in time.';
+    }
+    return '';
+}
 
 get previousDayLabel() {
     const today = new Date();
@@ -531,6 +540,16 @@ get previousDayLabel() {
 async confirmODSubmit() {
     if (this.isODSubmitDisabled) return;
 
+        // ✅ ADD THIS BLOCK
+    if (this.odCheckOutTime <= this.odCheckInTime) {
+        await LightningAlert.open({
+            label: 'Invalid Time',
+            message: 'Check-out time must be later than check-in time. Please correct the times.',
+            theme: 'error'
+        });
+        return;
+    }
+
     this.isSubmittingOD = true;
 
     try {
@@ -540,7 +559,28 @@ async confirmODSubmit() {
 
         const checkInHour = parseInt(this.odCheckInTime.split(':')[0]);
         const checkInMinute = parseInt(this.odCheckInTime.split(':')[1]);
-        const isLate = checkInHour > 10 || (checkInHour === 10 && checkInMinute > 0);
+        //const isLate = checkInHour > 10 || (checkInHour === 10 && checkInMinute > 0);
+
+        // REPLACE WITH:
+let attendanceStatus = 'Present';
+let halfDayNote = '';
+
+if (this.hasLeaveToday && this.todayLeaveInfo.isHalfDay) {
+    const halfDayType = this.todayLeaveInfo.halfDayType;
+    if (halfDayType === 'First Half') {
+        // Leave is AM → employee checks in for PM → "Half Day (2nd Half)"
+        attendanceStatus = 'Half Day (2nd Half)';
+        halfDayNote = '[Half Day] First half on leave. Present for 2nd half (afternoon).';
+    } else if (halfDayType === 'Second Half') {
+        // Leave is PM → employee checks in for AM → "Half Day (1st Half)"
+        attendanceStatus = 'Half Day (1st Half)';
+        halfDayNote = '[Half Day] Second half on leave. Present for 1st half (morning).';
+    }
+} else {
+    attendanceStatus = (checkInHour > 10 || (checkInHour === 10 && checkInMinute > 0))
+        ? 'Late'
+        : 'Present';
+}
 
         const payload = {
             Employee_Name__c: this.employeeId,
@@ -548,7 +588,9 @@ async confirmODSubmit() {
             Check_In_Time__c: checkInDateTime,
             Check_Out_Time__c: checkOutDateTime,
             Work_Location__c: this.odSelectedWorkLocation,
-            Status__c: isLate ? 'Late' : 'Present',
+            //Status__c: isLate ? 'Late' : 'Present',
+            // REPLACE WITH:
+            Status__c: attendanceStatus,
             OD_Approval_Status__c: 'Pending',
             Is_OD_Request__c: true,
             OD_Reason__c: this.odReason,
@@ -1579,11 +1621,11 @@ async triggerAutoCheckout() {
         await this.reverseGeocode(this.latitude, this.longitude);
     }
 
-    async reverseGeocode(lat, lng) {
+    async  reverseGeocode(lat, lng) {
         try {
             console.log('🌍 Getting location details for coordinates:', lat, lng);
             
-            const result = await getReverseGeocode({ 
+            const result = await  getReverseGeocode({ 
                 latitude: parseFloat(lat), 
                 longitude: parseFloat(lng) 
             });
@@ -1609,12 +1651,7 @@ async triggerAutoCheckout() {
             this.hasValidLocation = true;
             this.isGettingLocation = false;
             this.locationErrorMessage = '';
-            await LightningAlert.open({
-    label: 'Location Captured',
-    message: `Location captured: ${this.displayLocationName}`,
-    theme: 'success'
-});
-
+            
         }
     }
 
@@ -1916,14 +1953,10 @@ async triggerAutoCheckout() {
         } else if (!this.isCheckedIn && !this.isCheckedOut) {
             this.openCheckInModal();
             
-        } else if (this.isCheckedIn && !this.isCheckedOut) {
-            this.showCheckOutModal = true;
-            
-            setTimeout(() => {
-                this.getCurrentLocation();
-            }, 1000);
-            
-        } else {
+         } else if (this.isCheckedIn && !this.isCheckedOut) {
+    this.openCheckOutModal();
+    
+}else {
             console.log('ℹ️ Session completed. Click again to start new session.');
             //this.showToast('Session Completed', 'Click "Start New Session" to begin another session today.', 'info');
      LightningAlert.open({
@@ -1936,34 +1969,199 @@ async triggerAutoCheckout() {
         }
     }
 
-    openCheckInModal() {
-        this.showCheckInModal = true;
-        this.selectedWorkLocation = '';
-        this.showBranchDropdown = false;
-        this.showWFHReasonSection = false;
-        this.showClientPlaceDetails = false;
-        this.showFieldWorkDetails = false;
-        this.showBusinessTravelSection = false;
-        this.requiresApproval = false;
-        this.selectedBranchId = '';
-        this.selectedBranchName = '';
-        this.wfhReason = '';
-        this.wfhReasonCharCount = 0;
-        this.clientPlaceDetails = '';
-        this.clientPlaceCharCount = 0;
-        this.fieldWorkDetails = '';
-        this.fieldWorkCharCount = 0;
+async openCheckInModal() {
+    try {
+        const today = new Date().toISOString().split('T')[0];
+        const permissionResult = await checkWeekendHolidayWorkPermission({
+            employeeId: this.employeeId,
+            checkDate: today
+        });
         
-        setTimeout(() => {
-            this.getCurrentLocation();
-        }, 1000);
+        if (permissionResult.success && permissionResult.requiresPermission) {
+            if (!permissionResult.hasPermission) {
+                let dayType = permissionResult.isHoliday ? 'a Holiday (' + permissionResult.holidayName + ')' : 'a Weekend';
+                await LightningAlert.open({
+                    label: 'Check-in Blocked',
+                    message: `Today is ${dayType}. You must submit a Weekend/Holiday Work Request and it must be Pending or Approved to check in.`,
+                    theme: 'error'
+                });
+                return;
+            }
+        }
+    } catch (error) {
+        console.error('Error checking weekend permission:', error);
     }
+
+    this.showCheckInModal = true;
+    this.selectedWorkLocation = '';
+    this.showBranchDropdown = false;
+    this.showWFHReasonSection = false;
+    this.showClientPlaceDetails = false;
+    this.showFieldWorkDetails = false;
+    this.showBusinessTravelSection = false;
+    this.requiresApproval = false;
+    this.selectedBranchId = '';
+    this.selectedBranchName = '';
+    this.wfhReason = '';
+    this.wfhReasonCharCount = 0;
+    this.clientPlaceDetails = '';
+    this.clientPlaceCharCount = 0;
+    this.fieldWorkDetails = '';
+    this.fieldWorkCharCount = 0;
+
+    // ✅ Auto-capture: start GPS and photo simultaneously, no user action needed
+    setTimeout(() => {
+        this.getCurrentLocation();
+        this.autoCaptureSelfie();
+    }, 300);
+}
+
+autoCaptureSelfie() {
+    this.currentPhotoType = 'checkin';
+    console.log('📸 Auto-capturing check-in selfie...');
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        console.log('⚠️ Camera not available for auto-capture');
+        return;
+    }
+
+    navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+    })
+    .then(stream => {
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        video.autoplay = true;
+        video.playsInline = true;
+
+        video.addEventListener('loadedmetadata', () => {
+            video.play();
+            setTimeout(() => {
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth || 640;
+                canvas.height = video.videoHeight || 480;
+                canvas.getContext('2d').drawImage(video, 0, 0);
+
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+                this.checkInPhotoPreview = dataUrl;
+                this.checkInPhotoB64 = dataUrl.split(',')[1];
+                this.checkInPhotoName = `checkin_auto_${Date.now()}.jpg`;
+
+                stream.getTracks().forEach(t => t.stop());
+                console.log('✅ Auto-capture complete');
+            }, 800); // brief warm-up delay for camera
+        });
+    })
+    .catch(err => {
+        console.log('⚠️ Auto-capture failed:', err.name);
+        if (err.name === 'NotAllowedError') {
+            LightningAlert.open({
+                message: 'Camera access is denied. Please allow camera permission in your browser settings, then tap the camera area to take your photo.',
+                theme: 'warning',
+                label: 'Camera Permission Required'
+            });
+        } else if (err.name === 'NotFoundError') {
+            LightningAlert.open({
+                message: 'No camera found on this device. Please tap the camera area to upload a photo instead.',
+                theme: 'error',
+                label: 'No Camera Found'
+            });
+        } else {
+            LightningAlert.open({
+                message: 'Camera could not be started. Please tap the camera area to take your photo manually.',
+                theme: 'warning',
+                label: 'Camera Unavailable'
+            });
+        }
+    });
+}
+
+
+openCheckOutModal() {
+    this.showCheckOutModal = true;
+    this.checkOutPhotoPreview = '';
+    this.checkOutPhotoB64 = '';
+    this.checkOutPhotoName = '';
+    this.hasValidLocation = false;
+    this.displayLocationName = '';
+    this.fullLocationAddress = '';
+    this.latitude = '';
+    this.longitude = '';
+
+    // Auto-capture GPS and selfie simultaneously — no user action needed
+    setTimeout(() => {
+        this.getCurrentLocation();
+        this.autoCaptureSelfieForCheckout();
+    }, 300);
+}
+
+autoCaptureSelfieForCheckout() {
+    this.currentPhotoType = 'checkout';
+    console.log('📸 Auto-capturing check-out selfie...');
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        console.log('⚠️ Camera not available for auto-capture');
+        return;
+    }
+
+    navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+    })
+    .then(stream => {
+        const video = document.createElement('video');
+        video.srcObject = stream;
+        video.autoplay = true;
+        video.playsInline = true;
+
+        video.addEventListener('loadedmetadata', () => {
+            video.play();
+            setTimeout(() => {
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth || 640;
+                canvas.height = video.videoHeight || 480;
+                canvas.getContext('2d').drawImage(video, 0, 0);
+
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+                this.checkOutPhotoPreview = dataUrl;
+                this.checkOutPhotoB64 = dataUrl.split(',')[1];
+                this.checkOutPhotoName = `checkout_auto_${Date.now()}.jpg`;
+
+                stream.getTracks().forEach(t => t.stop());
+                console.log('✅ Checkout auto-capture complete');
+            }, 800);
+        });
+    })
+    .catch(err => {
+        console.log('⚠️ Checkout auto-capture failed:', err.name);
+        if (err.name === 'NotAllowedError') {
+            LightningAlert.open({
+                message: 'Camera access is denied. Please allow camera permission in your browser settings, then tap the camera area to take your photo.',
+                theme: 'warning',
+                label: 'Camera Permission Required'
+            });
+        } else if (err.name === 'NotFoundError') {
+            LightningAlert.open({
+                message: 'No camera found on this device. Please tap the camera area to upload a photo instead.',
+                theme: 'error',
+                label: 'No Camera Found'
+            });
+        } else {
+            LightningAlert.open({
+                message: 'Camera could not be started. Please tap the camera area to take your photo manually.',
+                theme: 'warning',
+                label: 'Camera Unavailable'
+            });
+        }
+    });
+}
 
     closeModal() {
         this.showCheckInModal = false;
         this.showCheckOutModal = false;
         this.resetModalData();
     }
+
+
 
     resetModalData() {
         this.selectedBranchId = '';
@@ -2035,7 +2233,7 @@ async triggerAutoCheckout() {
         if (!this.selectedWorkLocation) {
           //  this.showToast('Error', 'Please select a work location', 'error');
             LightningAlert.open({
-                message: result.error || 'Please select a work location',
+                message: 'Please select a work location',
                 theme: 'error',
                 label: 'Error'
             });
@@ -2047,7 +2245,7 @@ async triggerAutoCheckout() {
             if (!this.selectedBranchId || !this.selectedBranchName) {
               //  this.showToast('Error',   'Please select your branch office from the dropdown', 'error');
                 LightningAlert.open({
-                message: result.error || 'Please select your branch office from the dropdown',
+                message: 'Please select your branch office from the dropdown',
                 theme: 'error',
                 label: 'Error'
             });
@@ -2067,7 +2265,7 @@ async triggerAutoCheckout() {
            // this.showToast('Error', 'Please provide client place details (minimum 5 characters)', 'error');
 
                 LightningAlert.open({
-                message: result.error || 'Please provide client place details (minimum 5 characters)',
+                message: 'Please provide client place details (minimum 5 characters)',
                 theme: 'error',
                 label: 'Error'
             });
@@ -2079,7 +2277,7 @@ async triggerAutoCheckout() {
            // this.showToast('Error', 'Please provide field work details (minimum 5 characters)', 'error');
             
                LightningAlert.open({
-                message: result.error || 'Please provide field work details (minimum 5 characters)',
+                message: 'Please provide field work details (minimum 5 characters)',
                 theme: 'error',
                 label: 'Error'
             });
@@ -2171,7 +2369,9 @@ async triggerAutoCheckout() {
             const now = new Date();
             const currentHour = now.getHours();
             const currentMinute = now.getMinutes();
-            const isLate = currentHour > 10 || (currentHour === 10 && currentMinute > 0);
+           // const isLate = currentHour > 10 || (currentHour === 10 && currentMinute > 0);
+           // REPLACE WITH:
+
             
             const checkInDateTime = now.getFullYear() + '-' +
                 String(now.getMonth() + 1).padStart(2, '0') + '-' +
@@ -2182,25 +2382,55 @@ async triggerAutoCheckout() {
             
             // ✅ NEW: Calculate session number
             const sessionNumber = this.todaySessionNumber + 1;
+
+            let attendanceStatus = 'Present';
+let halfDayNote = '';
+
+if (this.hasLeaveToday && this.todayLeaveInfo.isHalfDay) {
+    attendanceStatus = 'Half Day';
+    const halfDayType = this.todayLeaveInfo.halfDayType;
+    if (halfDayType === 'First Half') {
+        // Leave is AM → employee checks in for PM → "Half Day (2nd Half)"
+        attendanceStatus = 'Half Day (2nd Half)';
+        halfDayNote = '[Half Day] First half on leave. Present for 2nd half (afternoon).';
+    } else if (halfDayType === 'Second Half') {
+        // Leave is PM → employee checks in for AM → "Half Day (1st Half)"
+        attendanceStatus = 'Half Day (1st Half)';
+        halfDayNote = '[Half Day] Second half on leave. Present for 1st half (morning).';
+    }
+} else {
+    attendanceStatus = (currentHour > 10 || (currentHour === 10 && currentMinute > 0))
+        ? 'Late'
+        : 'Present';
+}
             
+            const localDate = now.getFullYear() + '-' +
+                String(now.getMonth() + 1).padStart(2, '0') + '-' +
+                String(now.getDate()).padStart(2, '0');
+
             // ✅ Build payload with SESSION NUMBER
             const payload = {
                 Employee_Name__c: this.employeeId,
-                Date__c: now.toISOString().split('T')[0],
+                Date__c: localDate,
                 Check_In_Time__c: checkInDateTime,
                 Work_Location__c: this.selectedWorkLocation,
                 Check_In_Location__latitude__s: parseFloat(this.latitude),
                 Check_In_Location__longitude__s: parseFloat(this.longitude),
                 Check_In_Location_Name__c: this.displayLocationName,
                 Check_In_State__c: this.locationState,
-                Status__c: isLate ? 'Late' : 'Present',
+               // Status__c: isLate ? 'Late' : 'Present',
+               // REPLACE WITH:
+                Status__c: attendanceStatus,
                 
                 // ✅ NEW: Session tracking
                 Session_Number__c: sessionNumber,
                 Is_Multiple_Session__c: sessionNumber > 1,
                 
-                Notes__c: this.checkInNotes || 
-                    `Session ${sessionNumber} check-in by ${this.currentUserName} via mobile app from ${this.displayLocationName}`,
+               // Notes__c: this.checkInNotes ||  `Session ${sessionNumber} check-in by ${this.currentUserName} via mobile app from ${this.displayLocationName}`,
+               // REPLACE WITH:
+Notes__c: halfDayNote 
+    ? `${halfDayNote} | ${this.checkInNotes || `Check-in by ${this.currentUserName} from ${this.displayLocationName}`}`
+    : (this.checkInNotes || `Session ${sessionNumber} check-in by ${this.currentUserName}  ${this.displayLocationName}`),
                 Check_In_Photo_B64: this.checkInPhotoB64,
                 Check_In_Photo_Name: this.checkInPhotoName,
                 
@@ -2373,7 +2603,7 @@ async triggerAutoCheckout() {
             
             // ✅ UPDATED: Notes with session number
             const sessionNotes = this.checkOutNotes || 
-                `Session ${this.todaySessionNumber} check-out by ${this.currentUserName} via mobile app from ${this.displayLocationName}`;
+                `Session ${this.todaySessionNumber} check-out by ${this.currentUserName} ${this.displayLocationName}`;
             
             const changes = {
                 Check_Out_Time__c: checkOutDateTime,
@@ -2443,18 +2673,65 @@ async triggerAutoCheckout() {
     // ===================================================================
     // ✅ UPDATED: BUTTON LABELS WITH SESSION SUPPORT
     // ===================================================================
-
-    get isCheckDisabled() {
-        if (this.hasLeaveToday) {
-            return true;
-        }
-        
-        if (this.isLoading || !this.currentUserName) {
-            return true;
-        }
-
-        return false;
+@api
+openCheckInFromParent() {
+    console.log('📍 openCheckInFromParent called');
+    
+    // Guard: don't open if already checked in and not checked out
+    if (this.isCheckedIn && !this.isCheckedOut) {
+        console.log('Already checked in - skipping modal open');
+        return;
     }
+    
+    // Guard: don't open if on full day leave
+    if (this.hasLeaveToday && this.todayLeaveInfo && !this.todayLeaveInfo.isHalfDay) {
+        console.log('On full day leave - skipping modal open');
+        return;
+    }
+
+    setTimeout(() => {
+        this.openCheckInModal();
+    }, 200);
+}
+
+get isCheckDisabled() {
+    if (this.isLoading || !this.currentUserName) {
+        return true;
+    }
+
+    if (this.hasLeaveToday && this.todayLeaveInfo) {
+        const isHalfDay = this.todayLeaveInfo.isHalfDay;
+        const halfDayType = this.todayLeaveInfo.halfDayType;
+
+        // Full day leave → always block
+        if (!isHalfDay) {
+            return true;
+        }
+
+        const currentHour = new Date().getHours();
+        const currentMinute = new Date().getMinutes();
+        const currentTimeInMinutes = (currentHour * 60) + currentMinute;
+        const onePM = 13 * 60; // 1:00 PM in minutes
+
+        if (isHalfDay) {
+            if (halfDayType === 'Second Half') {
+                // Leave is PM → employee works AM (1st half)
+                // Block check-in AFTER 1 PM
+                if (currentTimeInMinutes >= onePM) {
+                    return true;
+                }
+            } else if (halfDayType === 'First Half') {
+                // Leave is AM → employee works PM (2nd half)
+                // Block check-in BEFORE 1 PM
+                if (currentTimeInMinutes < onePM) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
 
     get isCheckInDisabled() {
         const baseValidation = !this.hasValidLocation || 
@@ -2513,26 +2790,56 @@ async triggerAutoCheckout() {
         return this.hasValidLocation ? 'Update Location' : 'Get Current Location';
     }
 
-    // ✅ UPDATED: Button labels with session support
-    get checkButtonLabel() {
-        if (this.hasLeaveToday) {
+    // FIND AND REPLACE the entire checkButtonLabel getter:
+get checkButtonLabel() {
+    if (this.hasLeaveToday && this.todayLeaveInfo) {
+        const isHalfDay = this.todayLeaveInfo.isHalfDay;
+        const halfDayType = this.todayLeaveInfo.halfDayType;
+
+        if (!isHalfDay) {
             return `On Leave Today - ${this.todayLeaveInfo.leaveCode || 'Leave'}`;
         }
-        
-        if (this.canStartNewSession) {
-            return `Start Session ${this.todaySessionNumber + 1}`;
-        }
-        
-        if (this.isCheckedIn && !this.isCheckedOut) {
-            return `Check Out (Session ${this.todaySessionNumber})`;
-        }
 
-        if (this.todaySessionNumber > 0 && this.isCheckedOut) {
-            return `Start Session ${this.todaySessionNumber + 1}`;
-        }
+                if (isHalfDay) {
+            const currentHour = new Date().getHours();
+            const currentMinute = new Date().getMinutes();
+            const currentTimeInMinutes = (currentHour * 60) + currentMinute;
+            const onePM = 13 * 60;
 
-        return 'Check In';
+            if (halfDayType === 'First Half') {
+                // Leave is AM → 2nd half check-in available after 1 PM
+                if (!this.isCheckedIn && !this.canStartNewSession) {
+                    if (currentTimeInMinutes < onePM) {
+                        return 'Available After 1:00 PM';
+                    }
+                    return '2nd Half Check In';
+                }
+            } else if (halfDayType === 'Second Half') {
+                // Leave is PM → 1st half check-in available before 1 PM
+                if (!this.isCheckedIn && !this.canStartNewSession) {
+                    if (currentTimeInMinutes >= onePM) {
+                        return 'Check-In Closed (1st Half Only)';
+                    }
+                    return '1st Half Check In';
+                }
+            }
+        }
     }
+
+ 
+    // ✅ These run regardless of leave status once checked in
+    if (this.isCheckedIn && !this.isCheckedOut) {
+        return `Check Out (Session ${this.todaySessionNumber})`;
+    }
+    if (this.canStartNewSession) {
+        return `Start Session ${this.todaySessionNumber + 1}`;
+    }
+    if (this.todaySessionNumber > 0 && this.isCheckedOut) {
+        return `Start Session ${this.todaySessionNumber + 1}`;
+    }
+
+    return 'Check In';
+}
 
     get leaveInfoForDisplay() {
         if (!this.hasLeaveToday || !this.todayLeaveInfo.leaveType) {
@@ -2589,9 +2896,23 @@ async triggerAutoCheckout() {
         return this.todayCheckInTime || '9:30 AM';
     }
 
-    get shiftEnd() {
-        return this.isCheckedOut ? this.currentTime : '6:30 PM';
+get shiftEnd() {
+    if (this.isCheckedOut && this.lastSessionCheckOut) {
+        // Format the actual checkout time and freeze it
+        const checkOutDate = new Date(this.lastSessionCheckOut);
+        return checkOutDate.toLocaleTimeString('en-US', {
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: true
+        });
     }
+    if (this.isCheckedIn && !this.isCheckedOut) {
+        // Currently working — show live time
+        return this.currentTime;
+    }
+    // Not yet checked in — show default shift end
+    return '6:30 PM';
+}
 
     get lateStatusText() {
         if (this.isCheckedIn) {
@@ -2697,6 +3018,14 @@ async triggerAutoCheckout() {
         return classes.join(' ');
     }
 
+    get checkOutPhotoStatusText() {
+    if (this.isCapturingPhoto) return 'Capturing...';
+    return this.checkOutPhotoB64 ? 'Captured' : 'Pending';
+}
+
+get checkOutPhotoStatusClass() {
+    return this.checkOutPhotoB64 ? 'capture-value capture-value-success' : 'capture-value capture-value-pending';
+}
     // ===================================================================
     // HYBRID SCHEDULE MODAL METHODS (keeping existing code)
     // ===================================================================
@@ -2761,6 +3090,32 @@ async triggerAutoCheckout() {
                this.isLoading;
     }
 
+
+    get photoStatusText() {
+    if (this.isCapturingPhoto) return 'Capturing...';
+    return this.checkInPhotoB64 ? 'Captured' : 'Pending';
+}
+
+get photoStatusClass() {
+    return this.checkInPhotoB64 ? 'capture-value capture-value-success' : 'capture-value capture-value-pending';
+}
+
+get photoStatusIcon() {
+    return this.checkInPhotoB64 ? 'utility:success' : 'utility:camera';
+}
+
+get gpsStatusText() {
+    if (this.isGettingLocation) return 'Locating...';
+    return this.hasValidLocation ? 'Ready' : 'Pending';
+}
+
+get gpsStatusClass() {
+    return this.hasValidLocation ? 'capture-value capture-value-success' : 'capture-value capture-value-pending';
+}
+
+get gpsStatusIcon() {
+    return this.hasValidLocation ? 'utility:success' : 'utility:location';
+}
     openHybridScheduleModal() {
         console.log('Opening Hybrid Schedule Modal');
         this.showHybridScheduleModal = true;
@@ -2907,4 +3262,16 @@ async triggerAutoCheckout() {
                 this.isLoading = false;
             }
         }
+
+        get todayCheckInTimeDisplay() {
+    return this.todayCheckInTime ? this.todayCheckInTime : '--';
+}
+
+get actualHoursWorkedDisplay() {
+    return this.actualHoursWorked ? this.actualHoursWorked : '0.0';
+}
+
+get workLocationDisplay() {
+    return this.workLocation ? this.workLocation : '--';
+}
 }

@@ -1,5 +1,11 @@
 public without sharing class TimesheetApprovalService {
     
+    public static AuraHandledException newAuraException(String message) {
+        AuraHandledException e = new AuraHandledException(message);
+        e.setMessage(message);
+        return e;
+    }
+
     /* =====================================================================================
        1. SEND APPROVAL REQUEST EMAIL TO MANAGER
     ===================================================================================== */
@@ -31,7 +37,7 @@ public without sharing class TimesheetApprovalService {
             System.debug('Manager Email: ' + sheet.Manager__r.Email);
             
             if (sheet.Manager__c == null) {
-                throw new AuraHandledException('No manager assigned for this timesheet.');
+                throw newAuraException('No manager assigned for this timesheet.');
             }
             
             // Get ALL entries for this week
@@ -47,24 +53,74 @@ public without sharing class TimesheetApprovalService {
             System.debug('Total entries found: ' + allEntries.size());
             
             if (allEntries.isEmpty()) {
-                throw new AuraHandledException('No timesheet entries found for this week.');
+                throw newAuraException('No timesheet entries found for this week.');
             }
             
-            // ⭐ SMART FILTER: separate pending entries from already-Approved ones
+            // ⭐ SMART FILTER: separate Approved, Pending WH, Stuck Draft WH, and normal Weekday Draft entries
+            Date minDt = null;
+            Date maxDt = null;
+            for (TimesheetEntry__c e : allEntries) {
+                if (e.Date__c != null) {
+                    if (minDt == null || e.Date__c < minDt) minDt = e.Date__c;
+                    if (maxDt == null || e.Date__c > maxDt) maxDt = e.Date__c;
+                }
+            }
+            Set<Date> holidayDates = (minDt != null && maxDt != null)
+                ? TimesheetController.getActiveHolidayDates(minDt, maxDt)
+                : new Set<Date>();
+
             List<TimesheetEntry__c> pendingEntries = new List<TimesheetEntry__c>();
+            List<TimesheetEntry__c> stuckWhDraftEntries = new List<TimesheetEntry__c>();
             Integer alreadyApprovedCount = 0;
+            Boolean hasPendingWhRequest = false;
+
             for (TimesheetEntry__c entry : allEntries) {
-                if (entry.Approval_Status__c == 'Approved') {
+                if (entry.Approval_Status__c == 'Approved' || entry.Approval_Status__c == 'WH Entry - Approved') {
                     alreadyApprovedCount++;
+                } else if (entry.Approval_Status__c == 'WH Entry - Requested') {
+                    hasPendingWhRequest = true;
+                } else if ((entry.Approval_Status__c == 'Draft' || entry.Approval_Status__c == 'Rejected' || entry.Approval_Status__c == null)
+                    && TimesheetController.isWeekendOrHolidayDate(entry.Date__c, holidayDates)) {
+                    stuckWhDraftEntries.add(entry);
                 } else {
                     pendingEntries.add(entry);
                 }
+            }
+
+            // Self-heal & route any existing stuck Saturday/Sunday/Holiday Draft entries into the WH pre-approval flow
+            List<Id> newlyRequestedWhIds = new List<Id>();
+            if (!stuckWhDraftEntries.isEmpty()) {
+                String whToken = TimesheetController.generateWHToken();
+                Datetime whExpiry = DateTime.now().addDays(100);
+                for (TimesheetEntry__c wh : stuckWhDraftEntries) {
+                    wh.Approval_Status__c = 'WH Entry - Requested';
+                    wh.Approval_Token_WH__c = whToken;
+                    wh.Token_Expiry_WH__c = whExpiry;
+                    newlyRequestedWhIds.add(wh.Id);
+                }
+                update stuckWhDraftEntries;
+                sendBatchWHEntryApprovalEmail(newlyRequestedWhIds);
+            }
+
+            if (!newlyRequestedWhIds.isEmpty() && pendingEntries.isEmpty()) {
+                Map<String, Object> whResponse = new Map<String, Object>();
+                whResponse.put('success', true);
+                whResponse.put('message', 'Weekend/Holiday approval request sent to ' + sheet.Manager__r.Name + '.');
+                whResponse.put('managerEmail', sheet.Manager__r.Email);
+                whResponse.put('managerName', sheet.Manager__r.Name);
+                whResponse.put('entriesSubmitted', newlyRequestedWhIds.size());
+                whResponse.put('whSubmitted', newlyRequestedWhIds.size());
+                return whResponse;
+            }
+
+            if (hasPendingWhRequest) {
+                throw newAuraException('Please wait for Manager Approval for Weekend/Holiday entries before submitting the weekly record.');
             }
             
             System.debug('Already approved: ' + alreadyApprovedCount + ', Pending: ' + pendingEntries.size());
             
             if (pendingEntries.isEmpty()) {
-                throw new AuraHandledException('All entries for this week are already approved. Nothing to submit.');
+                throw newAuraException('All entries for this week are already approved. Nothing to submit.');
             }
             
             // Update timesheet status BEFORE sending email
@@ -117,10 +173,13 @@ public without sharing class TimesheetApprovalService {
             
             return response;
             
+        } catch (AuraHandledException e) {
+            throw e; // Re-throw already handled exceptions
         } catch (Exception e) {
-            System.debug('ERROR in sendApprovalRequestToManager: ' + e.getMessage());
+            String errorMsg = e.getMessage() + ' (Line: ' + e.getLineNumber() + ')';
+            System.debug('ERROR in sendApprovalRequestToManager: ' + errorMsg);
             System.debug('Stack trace: ' + e.getStackTraceString());
-            throw new AuraHandledException('Error sending approval request: ' + e.getMessage());
+            throw newAuraException('Error sending approval request: ' + errorMsg);
         }
     }
     
@@ -151,6 +210,7 @@ public without sharing class TimesheetApprovalService {
                 FROM TimesheetEntry__c
                 WHERE Timesheet__c = :timesheetId
                   AND Approval_Status__c != 'Approved'
+                  AND Approval_Status__c != 'WH Entry - Approved'
                 ORDER BY Date__c
             ];
             
@@ -177,7 +237,7 @@ public without sharing class TimesheetApprovalService {
         
         // Store token in a custom object or field for validation
         sheet.Approval_Token__c = approvalToken;
-        sheet.Token_Expiry__c = DateTime.now().addDays(7); // Token valid for 7 days
+        sheet.Token_Expiry__c = DateTime.now().addDays(100); // Token valid for 100 days
         update sheet;
         
         // Build email body
@@ -192,7 +252,7 @@ public without sharing class TimesheetApprovalService {
         
         // Check if manager has email
         if (String.isBlank(sheet.Manager__r.Email)) {
-            throw new AuraHandledException('Manager does not have an email address configured.');
+            throw newAuraException('Manager does not have an email address configured.');
         }
         
         try {
@@ -222,12 +282,14 @@ if (!Test.isRunningTest()) {
                 for (Messaging.SendEmailError error : results[0].getErrors()) {
                     System.debug('Error: ' + error.getMessage());
                 }
-                throw new AuraHandledException('Failed to send email: ' + results[0].getErrors()[0].getMessage());
+                throw newAuraException('Failed to send email: ' + results[0].getErrors()[0].getMessage());
             }
+        } catch (AuraHandledException e) {
+            throw e;
         } catch (Exception e) {
             System.debug('Exception sending email: ' + e.getMessage());
             System.debug('Stack trace: ' + e.getStackTraceString());
-            throw new AuraHandledException('Error sending approval email: ' + e.getMessage());
+            throw newAuraException('Error sending approval email: ' + e.getMessage());
         }
     }
     
@@ -236,9 +298,9 @@ if (!Test.isRunningTest()) {
     ===================================================================================== */
     private static String buildApprovalEmailBody(Timesheet__c sheet, List<TimesheetEntry__c> entries, String token) {
         // ⭐ FIX: Use the correct public Experience Site URL
-        // In UAT Sandbox, the domain includes the sandbox name and the path prefix is 'tsApproval'
+        // Production vs UAT Sandbox environment detection
         String currentHost = URL.getOrgDomainUrl().getHost();
-        String siteBaseUrl = 'https://innovation-dream-9744.my.site.com/tsApproval';
+        String siteBaseUrl = 'https://innovation-dream-9744.my.site.com/TSApprovalSite';
         
         if (currentHost.contains('--uatsandbox')) {
             siteBaseUrl = 'https://innovation-dream-9744--uatsandbox.sandbox.my.site.com/tsApproval';
@@ -340,14 +402,14 @@ if (!Test.isRunningTest()) {
             ];
             
             if (sheets.isEmpty()) {
-                throw new AuraHandledException('Invalid or expired approval link.');
+                throw newAuraException('Invalid or expired approval link.');
             }
             
             Timesheet__c sheet = sheets[0];
             
             // Verify current user is the manager
             if (UserInfo.getUserId() != sheet.Manager__c) {
-                throw new AuraHandledException('You are not authorized to approve this timesheet.');
+                throw newAuraException('You are not authorized to approve this timesheet.');
             }
             
             // Update timesheet status
@@ -360,7 +422,7 @@ if (!Test.isRunningTest()) {
                 sheet.Rejected_Date__c = DateTime.now();
                 sheet.Rejected_By__c = UserInfo.getUserId();
             } else {
-                throw new AuraHandledException('Invalid action.');
+                throw newAuraException('Invalid action.');
             }
             
             sheet.Approval_Comments__c = comments;
@@ -408,8 +470,10 @@ if (!Test.isRunningTest()) {
             
             return response;
             
+        } catch (AuraHandledException e) {
+            throw e;
         } catch (Exception e) {
-            throw new AuraHandledException('Error processing approval: ' + e.getMessage());
+            throw newAuraException('Error processing approval: ' + e.getMessage());
         }
     }
     
@@ -466,5 +530,107 @@ if (!Test.isRunningTest()) {
               AND Approval_Status__c = 'Submitted'
             ORDER BY Submitted_Date__c DESC
         ];
+    }
+
+    /* =====================================================================================
+       8. SEND BATCH WH ENTRY APPROVAL EMAIL
+    ===================================================================================== */
+    public static void sendBatchWHEntryApprovalEmail(List<Id> entryIds) {
+        if (entryIds == null || entryIds.isEmpty()) return;
+
+        // Query entries with full related data
+        List<TimesheetEntry__c> entries = [
+            SELECT Id, Date__c, Project__r.Name, Tasks__c, Total_Hours__c, 
+                   Approval_Token_WH__c, Timesheet__r.Employee__r.Name, 
+                   Timesheet__r.Manager__r.Name, Timesheet__r.Manager__r.Email,
+                   Timesheet__r.Week_Number__c, Timesheet__r.Week_Year__c
+            FROM TimesheetEntry__c
+            WHERE Id IN :entryIds
+        ];
+
+        if (entries.isEmpty()) return;
+
+        TimesheetEntry__c sample = entries[0];
+        String managerEmail = (sample.Timesheet__r != null && sample.Timesheet__r.Manager__r != null)
+            ? sample.Timesheet__r.Manager__r.Email : null;
+        String managerName = (sample.Timesheet__r != null && sample.Timesheet__r.Manager__r != null)
+            ? sample.Timesheet__r.Manager__r.Name : 'Manager';
+        String employeeName = (sample.Timesheet__r != null && sample.Timesheet__r.Employee__r != null)
+            ? sample.Timesheet__r.Employee__r.Name : 'Employee';
+        String token = sample.Approval_Token_WH__c;
+        Integer weekNum = (sample.Timesheet__r != null && sample.Timesheet__r.Week_Number__c != null)
+            ? Integer.valueOf(sample.Timesheet__r.Week_Number__c) : 0;
+        Integer weekYr = (sample.Timesheet__r != null && sample.Timesheet__r.Week_Year__c != null)
+            ? Integer.valueOf(sample.Timesheet__r.Week_Year__c) : Date.today().year();
+
+        if (String.isBlank(managerEmail) || String.isBlank(token)) return;
+
+        // ⭐ DYNAMIC URL RESOLUTION (Matches working weekly submission)
+        String currentHost = URL.getOrgDomainUrl().getHost();
+        String siteBaseUrl = 'https://innovation-dream-9744.my.site.com/TSApprovalSite';
+        
+        if (currentHost.contains('--uatsandbox')) {
+            siteBaseUrl = 'https://innovation-dream-9744--uatsandbox.sandbox.my.site.com/tsApproval';
+        }
+
+        String approveUrl = siteBaseUrl + '/apex/TimesheetApprovalPage?action=approve&token=' + token;
+        String rejectUrl  = siteBaseUrl + '/apex/TimesheetApprovalPage?action=reject&token=' + token;
+        
+        Decimal batchTotalHours = 0;
+        for (TimesheetEntry__c e : entries) batchTotalHours += (e.Total_Hours__c != null ? e.Total_Hours__c : 0);
+
+        String html = '<html><body style="font-family: Arial, sans-serif; color: #333;">';
+        html += '<div style="max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 8px;">';
+        html += '<h2 style="color: #4f46e5;">Weekend/Holiday Entry Approval</h2>';
+        html += '<p>Hello ' + managerName + ',</p>';
+        html += '<p><strong>' + employeeName + '</strong> has logged hours on a weekend or holiday. These entries require your separate acceptance before they can be included in the weekly submission.</p>';
+        
+        html += '<div style="background-color: #f5f5f5; padding: 15px; margin: 20px 0; border-radius: 5px;">';
+        html += '<h3 style="margin-top: 0;">Week ' + weekNum + ', ' + weekYr + ' (Batch)</h3>';
+        html += '<p><strong>Batch Total Hours:</strong> ' + batchTotalHours + '</p>';
+        html += '</div>';
+
+        html += '<table style="width: 100%; border-collapse: collapse; margin: 20px 0;">';
+        html += '<tr style="background: #4f46e5; color: white;">';
+        html += '<th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Date</th>';
+        html += '<th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Project</th>';
+        html += '<th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Task</th>';
+        html += '<th style="padding: 10px; border: 1px solid #ddd; text-align: right;">Hours</th>';
+        html += '</tr>';
+
+        for (TimesheetEntry__c e : entries) {
+            html += '<tr>';
+            html += '<td style="padding: 10px; border: 1px solid #ddd;">' + e.Date__c.format() + '</td>';
+            html += '<td style="padding: 10px; border: 1px solid #ddd;">' + (e.Project__r != null && e.Project__r.Name != null ? e.Project__r.Name : '') + '</td>';
+            html += '<td style="padding: 10px; border: 1px solid #ddd;">' + (e.Tasks__c != null ? e.Tasks__c : '') + '</td>';
+            html += '<td style="padding: 10px; border: 1px solid #ddd; text-align: right;">' + e.Total_Hours__c + '</td>';
+            html += '</tr>';
+        }
+        html += '</table>';
+
+        html += '<div style="text-align: center; margin-top: 30px;">';
+        html += '<a href="' + approveUrl + '" style="display: inline-block; padding: 12px 30px; margin: 10px; background-color: #4CAF50; color: white; text-decoration: none; border-radius: 5px; font-weight: bold;">Approve Batch</a>';
+        html += '<a href="' + rejectUrl + '" style="display: inline-block; padding: 12px 30px; margin: 10px; background-color: #f44336; color: white; text-decoration: none; border-radius: 5px; font-weight: bold;">Reject Batch</a>';
+        html += '</div>';
+        
+        html += '<p style="margin-top: 30px; font-size: 12px; color: #666;">If the buttons above do not work, use these links:</p>';
+        html += '<p style="font-size: 11px; color: #666;">Approve: ' + approveUrl + '</p>';
+        html += '<p style="font-size: 11px; color: #666;">Reject: ' + rejectUrl + '</p>';
+        html += '</div></body></html>';
+
+        try {
+            Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
+            mail.setToAddresses(new String[] { managerEmail });
+            mail.setSubject('Weekend/Holiday Entry Approval: ' + employeeName + ' (' + entries.size() + ' entries)');
+            mail.setHtmlBody(html);
+            mail.setSaveAsActivity(false);
+
+            List<OrgWideEmailAddress> oweaList = [SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1];
+            if (!oweaList.isEmpty()) mail.setOrgWideEmailAddressId(oweaList[0].Id);
+
+            Messaging.sendEmail(new Messaging.SingleEmailMessage[] { mail });
+        } catch (Exception ex) {
+            System.debug('Error sending WH approval email: ' + ex.getMessage());
+        }
     }
 }

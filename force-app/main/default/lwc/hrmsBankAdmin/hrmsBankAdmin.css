@@ -1,0 +1,43 @@
+.kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+}
+.kpi-card {
+    padding: 12px 16px;
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+}
+.kpi-card.pending { border-left: 4px solid #eab308; }
+.kpi-card.active { border-left: 4px solid #16a34a; }
+.kpi-card.total { border-left: 4px solid #2563eb; }
+.kpi-lbl { display: block; font-size: 11px; color: #64748b; font-weight: 600; }
+.kpi-val { font-size: 22px; font-weight: 700; color: #0f172a; }
+.table-wrap { overflow-x: auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; }
+.wrap-cell { white-space: normal; max-width: 240px; }
+.badge-pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+}
+.badge-pill.active { background: #dcfce7; color: #166534; }
+.badge-pill.pending { background: #fef9c3; color: #854d0e; }
+.badge-pill.rejected { background: #fee2e2; color: #991b1b; }
+.badge-pill.inactive { background: #e2e8f0; color: #475569; }
+.proof-link-btn {
+    background: transparent;
+    border: none;
+    color: #0176d3;
+    cursor: pointer;
+    padding: 2px 0;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    text-align: left;
+}
+.proof-link-btn:hover {
+    text-decoration: underline;
+}

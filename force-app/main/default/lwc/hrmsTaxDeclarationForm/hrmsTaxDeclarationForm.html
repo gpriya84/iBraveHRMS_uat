@@ -1,0 +1,413 @@
+<template>
+    <lightning-card title="Investment Declaration &amp; Tax Proof Portal" icon-name="standard:form">
+        <div slot="actions" class="slds-grid slds-grid_vertical-align-center slds-gutters_x-small">
+            <div class="slds-col" style="min-width: 160px;">
+                <lightning-combobox
+                    name="financialYear"
+                    label="Financial Year"
+                    variant="label-hidden"
+                    value={financialYear}
+                    options={financialYearOptions}
+                    onchange={handleYearChange}
+                ></lightning-combobox>
+            </div>
+            <div class="slds-col">
+                <span class={statusBadgeClass}>{declarationStatus}</span>
+            </div>
+        </div>
+
+        <div class="slds-p-around_medium">
+            <!-- Cut-Off Deadline / Lock Banner -->
+            <template if:true={cutoffBannerText}>
+                <div class={cutoffBannerClass}>
+                    <lightning-icon icon-name="utility:date_time" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                    <span>{cutoffBannerText}</span>
+                </div>
+            </template>
+
+            <!-- HR Reviewer Feedback -->
+            <template if:true={hasReviewerFeedback}>
+                <div class={feedbackBannerClass}>
+                    <div class="slds-media__body">
+                        <h4 class="slds-text-heading_small slds-m-bottom_xx-small">
+                            <strong>HR Reviewer Note:</strong> {declaration.Reviewer_Comments__c}
+                        </h4>
+                        <template if:true={hasAdminAdjustmentNote}>
+                            <p class="slds-text-body_small slds-m-bottom_xx-small">{declaration.Original_Claimed_Snapshot__c}</p>
+                        </template>
+                        <p class="slds-text-body_small">
+                            Reviewed by <strong>{declaration.Reviewed_By__r.Name}</strong> on {formattedReviewedDate}
+                        </p>
+                    </div>
+                </div>
+            </template>
+
+            <!-- Enable Draft Prompt when record not yet created -->
+            <template if:true={showEnableUploadPrompt}>
+                <div class="draft-init-bar slds-m-bottom_medium slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                    <span class="slds-text-body_small">
+                        Enter an investment amount (or click <strong>Initialize Draft</strong>) to enable inline supporting document uploads.
+                    </span>
+                    <lightning-button label="Initialize Draft for Uploads" variant="neutral" size="small" onclick={handleInitializeDraftClick} disabled={isLoading}></lightning-button>
+                </div>
+            </template>
+
+            <!-- Progress Indicator (4 Clean Steps with Inline Proof Uploads) -->
+            <lightning-progress-indicator current-step={currentStep} type="path" variant="base">
+                <lightning-progress-step label="1. 80C &amp; 80D + Proofs" value="1"></lightning-progress-step>
+                <lightning-progress-step label="2. Rent, Loan, NPS + Proofs" value="2"></lightning-progress-step>
+                <lightning-progress-step label="3. TDS Comparison &amp; Regime" value="3"></lightning-progress-step>
+                <lightning-progress-step label="4. Checklist &amp; Submit" value="4"></lightning-progress-step>
+            </lightning-progress-indicator>
+
+            <template if:true={isLoading}>
+                <div class="slds-is-relative slds-p-around_small">
+                    <lightning-spinner alternative-text="Processing..." size="small"></lightning-spinner>
+                </div>
+            </template>
+
+            <!-- Step 1: 80C & 80D with Inline Proof Attachments -->
+            <template if:true={isStep1}>
+                <div class="slds-m-top_large">
+                    <h3 class="slds-section-title_divider">Step 1A: Section 80C Deductions (Max ₹1,50,000)</h3>
+                    <div class="slds-grid slds-wrap slds-gutters slds-m-top_x-small">
+                        <template for:each={step1Sec80CCards} for:item="card">
+                            <div key={card.field} class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <div class="invest-card">
+                                    <lightning-input
+                                        type="number"
+                                        label={card.label}
+                                        name={card.field}
+                                        value={card.value}
+                                        onchange={handleFieldChange}
+                                        onblur={handleAmountBlur}
+                                        disabled={isReadOnly}
+                                        field-level-help={card.hint}
+                                    ></lightning-input>
+
+                                    <div class="proof-strip slds-m-top_x-small">
+                                        <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                                            <span class="proof-label">Supporting Proof ({card.attachedProofs.length})</span>
+                                            <template if:true={card.missingProofWarning}>
+                                                <span class="proof-warn-badge">⚠️ Proof Missing</span>
+                                            </template>
+                                        </div>
+
+                                        <template if:true={card.hasAttached}>
+                                            <div class="slds-m-top_xx-small proof-chips">
+                                                <template for:each={card.attachedProofs} for:item="pf">
+                                                    <span key={pf.documentId} class="proof-chip">
+                                                        <a href={pf.downloadUrl} target="_blank" title="Preview / Download">{pf.displayName}</a>
+                                                        <template if:false={isReadOnly}>
+                                                            <button type="button" class="remove-chip-btn" data-docid={pf.documentId} onclick={handleRemoveProof} title="Remove proof">✕</button>
+                                                        </template>
+                                                    </span>
+                                                </template>
+                                            </div>
+                                        </template>
+
+                                        <template if:false={isReadOnly}>
+                                            <template if:true={hasDeclarationRecordId}>
+                                                <div class="slds-grid slds-wrap slds-gutters_x-small slds-m-top_xx-small slds-grid_vertical-align-end">
+                                                    <div class="slds-col slds-grow">
+                                                        <lightning-file-upload
+                                                            label="Attach Proof"
+                                                            variant="label-hidden"
+                                                            name={card.category}
+                                                            data-category={card.category}
+                                                            accept={acceptedFormats}
+                                                            record-id={declaration.Id}
+                                                            onuploadfinished={handleCategoryUploadFinished}
+                                                            multiple
+                                                        ></lightning-file-upload>
+                                                    </div>
+                                                    <template if:true={hasReusableDocs}>
+                                                        <div class="slds-col" style="min-width: 170px;">
+                                                            <lightning-combobox
+                                                                label="Reuse Saved Doc"
+                                                                variant="label-hidden"
+                                                                placeholder="Reuse existing doc..."
+                                                                options={reusableDocOptions}
+                                                                data-category={card.category}
+                                                                onchange={handleReuseExistingDoc}
+                                                            ></lightning-combobox>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <div class="slds-m-top_x-small slds-p-around_x-small slds-theme_shade slds-radius">
+                        <p class="slds-text-align_right">Calculated 80C Total: <strong>₹{formattedTotal80C}</strong> / ₹1,50,000 max</p>
+                    </div>
+
+                    <h3 class="slds-section-title_divider slds-m-top_medium">Step 1B: Section 80D Health Insurance</h3>
+                    <div class="slds-grid slds-wrap slds-gutters slds-m-top_x-small">
+                        <template for:each={step1Sec80DCards} for:item="card">
+                            <div key={card.field} class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <div class="invest-card">
+                                    <lightning-input
+                                        type="number"
+                                        label={card.label}
+                                        name={card.field}
+                                        value={card.value}
+                                        onchange={handleFieldChange}
+                                        onblur={handleAmountBlur}
+                                        disabled={isReadOnly}
+                                        field-level-help={card.hint}
+                                    ></lightning-input>
+
+                                    <div class="proof-strip slds-m-top_x-small">
+                                        <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                                            <span class="proof-label">Supporting Proof ({card.attachedProofs.length})</span>
+                                            <template if:true={card.missingProofWarning}>
+                                                <span class="proof-warn-badge">⚠️ Proof Missing</span>
+                                            </template>
+                                        </div>
+
+                                        <template if:true={card.hasAttached}>
+                                            <div class="slds-m-top_xx-small proof-chips">
+                                                <template for:each={card.attachedProofs} for:item="pf">
+                                                    <span key={pf.documentId} class="proof-chip">
+                                                        <a href={pf.downloadUrl} target="_blank" title="Preview / Download">{pf.displayName}</a>
+                                                        <template if:false={isReadOnly}>
+                                                            <button type="button" class="remove-chip-btn" data-docid={pf.documentId} onclick={handleRemoveProof} title="Remove proof">✕</button>
+                                                        </template>
+                                                    </span>
+                                                </template>
+                                            </div>
+                                        </template>
+
+                                        <template if:false={isReadOnly}>
+                                            <template if:true={hasDeclarationRecordId}>
+                                                <div class="slds-grid slds-wrap slds-gutters_x-small slds-m-top_xx-small slds-grid_vertical-align-end">
+                                                    <div class="slds-col slds-grow">
+                                                        <lightning-file-upload
+                                                            label="Attach Proof"
+                                                            variant="label-hidden"
+                                                            name={card.category}
+                                                            data-category={card.category}
+                                                            accept={acceptedFormats}
+                                                            record-id={declaration.Id}
+                                                            onuploadfinished={handleCategoryUploadFinished}
+                                                            multiple
+                                                        ></lightning-file-upload>
+                                                    </div>
+                                                    <template if:true={hasReusableDocs}>
+                                                        <div class="slds-col" style="min-width: 170px;">
+                                                            <lightning-combobox
+                                                                label="Reuse Saved Doc"
+                                                                variant="label-hidden"
+                                                                placeholder="Reuse existing doc..."
+                                                                options={reusableDocOptions}
+                                                                data-category={card.category}
+                                                                onchange={handleReuseExistingDoc}
+                                                            ></lightning-combobox>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <div class="slds-m-top_x-small slds-p-around_x-small slds-theme_shade slds-radius">
+                        <p class="slds-text-align_right">Calculated 80D Total: <strong>₹{formattedTotal80D}</strong></p>
+                    </div>
+
+                    <div class="slds-m-top_large slds-grid slds-grid_align-end">
+                        <lightning-button label="Next: Rent, Loan &amp; NPS" variant="brand" onclick={handleNext}></lightning-button>
+                    </div>
+                </div>
+            </template>
+
+            <!-- Step 2: Rent, Home Loan & NPS with Inline Proof Attachments -->
+            <template if:true={isStep2}>
+                <div class="slds-m-top_large">
+                    <h3 class="slds-section-title_divider">Step 2: Rent (HRA), Home Loan (24b) &amp; NPS</h3>
+                    <div class="slds-grid slds-wrap slds-gutters slds-m-top_x-small">
+                        <template for:each={step2Cards} for:item="card">
+                            <div key={card.field} class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-m-bottom_small">
+                                <div class="invest-card">
+                                    <lightning-input
+                                        type="number"
+                                        label={card.label}
+                                        name={card.field}
+                                        value={card.value}
+                                        onchange={handleFieldChange}
+                                        onblur={handleAmountBlur}
+                                        disabled={isReadOnly}
+                                        field-level-help={card.hint}
+                                    ></lightning-input>
+
+                                    <template if:true={card.isRentCard}>
+                                        <lightning-input
+                                            type="text"
+                                            label="Landlord PAN (Mandatory if Annual Rent &gt; ₹1,00,000)"
+                                            value={declaration.Landlord_PAN__c}
+                                            onchange={handleFieldChange}
+                                            name="Landlord_PAN__c"
+                                            max-length="10"
+                                            placeholder="e.g. ABCDE1234F"
+                                            disabled={isReadOnly}
+                                            class="slds-m-top_xx-small"
+                                        ></lightning-input>
+                                    </template>
+
+                                    <div class="proof-strip slds-m-top_x-small">
+                                        <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                                            <span class="proof-label">Supporting Proof ({card.attachedProofs.length})</span>
+                                            <template if:true={card.missingProofWarning}>
+                                                <span class="proof-warn-badge">⚠️ Proof Missing</span>
+                                            </template>
+                                        </div>
+
+                                        <template if:true={card.hasAttached}>
+                                            <div class="slds-m-top_xx-small proof-chips">
+                                                <template for:each={card.attachedProofs} for:item="pf">
+                                                    <span key={pf.documentId} class="proof-chip">
+                                                        <a href={pf.downloadUrl} target="_blank" title="Preview / Download">{pf.displayName}</a>
+                                                        <template if:false={isReadOnly}>
+                                                            <button type="button" class="remove-chip-btn" data-docid={pf.documentId} onclick={handleRemoveProof} title="Remove proof">✕</button>
+                                                        </template>
+                                                    </span>
+                                                </template>
+                                            </div>
+                                        </template>
+
+                                        <template if:false={isReadOnly}>
+                                            <template if:true={hasDeclarationRecordId}>
+                                                <div class="slds-grid slds-wrap slds-gutters_x-small slds-m-top_xx-small slds-grid_vertical-align-end">
+                                                    <div class="slds-col slds-grow">
+                                                        <lightning-file-upload
+                                                            label="Attach Proof"
+                                                            variant="label-hidden"
+                                                            name={card.category}
+                                                            data-category={card.category}
+                                                            accept={acceptedFormats}
+                                                            record-id={declaration.Id}
+                                                            onuploadfinished={handleCategoryUploadFinished}
+                                                            multiple
+                                                        ></lightning-file-upload>
+                                                    </div>
+                                                    <template if:true={hasReusableDocs}>
+                                                        <div class="slds-col" style="min-width: 170px;">
+                                                            <lightning-combobox
+                                                                label="Reuse Saved Doc"
+                                                                variant="label-hidden"
+                                                                placeholder="Reuse existing doc..."
+                                                                options={reusableDocOptions}
+                                                                data-category={card.category}
+                                                                onchange={handleReuseExistingDoc}
+                                                            ></lightning-combobox>
+                                                        </div>
+                                                    </template>
+                                                </div>
+                                            </template>
+                                        </template>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+
+                    <div class="slds-m-top_large slds-grid slds-grid_align-spread">
+                        <lightning-button label="Back" onclick={handleBack}></lightning-button>
+                        <lightning-button label="Next: Compare Regimes &amp; Choose" variant="brand" onclick={handleNext}></lightning-button>
+                    </div>
+                </div>
+            </template>
+
+            <!-- Step 3: ClearTax TDS Comparison & Regime Selection -->
+            <template if:true={isStep3}>
+                <div class="slds-m-top_large">
+                    <c-hrms-regime-switcher financial-year={financialYear} onregimeselect={handleRegimeSelected}></c-hrms-regime-switcher>
+                    <div class="slds-m-top_medium slds-grid slds-grid_align-spread">
+                        <lightning-button label="Back" onclick={handleBack}></lightning-button>
+                        <lightning-button label="Next: Proof Checklist &amp; Submit" variant="brand" onclick={handleNext}></lightning-button>
+                    </div>
+                </div>
+            </template>
+
+            <!-- Step 4: Final Proof Checklist & Submit -->
+            <template if:true={isStep4}>
+                <div class="slds-m-top_large">
+                    <div class="slds-box slds-theme_shade slds-radius slds-m-bottom_medium">
+                        <h3 class="slds-text-heading_small slds-m-bottom_medium font-bold">Declaration Summary for FY {financialYear}</h3>
+                        <div class="slds-grid slds-wrap slds-gutters">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                                <p class="slds-m-bottom_x-small">Chosen Tax Regime: <strong class="slds-badge slds-theme_success">{selectedTaxRegime}</strong></p>
+                                <p class="slds-m-bottom_x-small">80C Total Claimed: <strong>₹{formattedTotal80C}</strong></p>
+                                <p class="slds-m-bottom_x-small">80D Total Claimed: <strong>₹{formattedTotal80D}</strong></p>
+                                <p class="slds-m-bottom_x-small">NPS (80CCD 1B): <strong>₹{formattedNps}</strong></p>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                                <p class="slds-m-bottom_x-small">Annual Rent Paid: <strong>₹{formattedRent}</strong></p>
+                                <template if:true={declaration.Landlord_PAN__c}>
+                                    <p class="slds-m-bottom_x-small">Landlord PAN: <strong>{declaration.Landlord_PAN__c}</strong></p>
+                                </template>
+                                <p class="slds-m-bottom_x-small">Home Loan Interest: <strong>₹{formattedHomeLoan}</strong></p>
+                                <p class="slds-m-bottom_x-small">Total Attached Proofs: <strong>{proofCount} file(s)</strong></p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <template if:true={hasMissingProofs}>
+                        <div class="cutoff-banner cutoff-override slds-m-bottom_medium">
+                            <lightning-icon icon-name="utility:warning" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                            <span>
+                                {missingProofCount} declared item(s) still have no supporting proof attached. Only HR-approved claims with valid proofs reduce Jan–Mar TDS; otherwise standard exemptions apply.
+                            </span>
+                        </div>
+                    </template>
+
+                    <template if:true={hasChecklistRows}>
+                        <table class="slds-table slds-table_bordered slds-table_compact slds-m-bottom_medium">
+                            <thead>
+                                <tr>
+                                    <th>Declared Component</th>
+                                    <th class="slds-text-align_right">Amount (₹)</th>
+                                    <th>Supporting Proof Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={checklistRows} for:item="row">
+                                    <tr key={row.field}>
+                                        <td><strong>{row.label}</strong></td>
+                                        <td class="slds-text-align_right">₹{row.formattedValue}</td>
+                                        <td>
+                                            <template if:true={row.hasAttached}>
+                                                <span class="proof-ok-badge">✓ {row.attachedProofs.length} Proof(s) Attached</span>
+                                            </template>
+                                            <template if:false={row.hasAttached}>
+                                                <span class="proof-warn-badge">⚠️ Missing Proof (Go Back to Attach)</span>
+                                            </template>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </template>
+
+                    <div class="slds-m-top_large slds-grid slds-grid_align-spread">
+                        <lightning-button label="Back" onclick={handleBack}></lightning-button>
+                        <template if:false={isReadOnly}>
+                            <lightning-button label="Submit Declaration to HR" variant="brand" onclick={handleSubmit} disabled={isLoading}></lightning-button>
+                        </template>
+                        <template if:true={isReadOnly}>
+                            <lightning-badge label="Locked / Read-Only" class="slds-theme_success"></lightning-badge>
+                        </template>
+                    </div>
+                </div>
+            </template>
+        </div>
+    </lightning-card>
+</template>

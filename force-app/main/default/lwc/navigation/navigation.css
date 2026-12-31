@@ -791,3 +791,42 @@
     align-items: center;
     justify-content: center;
 }
+
+/* ── Payroll & Tax Sub-Navigation Styling ── */
+.subtab-nav-wrapper {
+    display: flex;
+    align-items: center;
+}
+
+.subtab-pill-group {
+    display: inline-flex;
+    background: #e2e8f0;
+    padding: 4px;
+    border-radius: 10px;
+    gap: 4px;
+}
+
+.subtab-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 18px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #475569;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.subtab-pill-btn:hover {
+    color: #0f172a;
+    background: rgba(255, 255, 255, 0.6);
+}
+
+.subtab-pill-btn.active {
+    background: #ffffff;
+    color: #0284c7;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}

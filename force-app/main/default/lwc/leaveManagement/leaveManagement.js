@@ -47,6 +47,10 @@ export default class LeaveManagement extends LightningElement {
     @track eligibilityMessage = '';
     @track totalAvailableLeave = 0;
 
+    // Expiry alert
+    @track showExpiryAlert = false;
+    @track expiryAlertMessage = '';
+
     //checkingfor Holiday
     @track showHolidayWarning = false;
 @track holidayWarningMessage = '';
@@ -61,10 +65,16 @@ export default class LeaveManagement extends LightningElement {
 
 @track showRevokeModal = false;
 @track revokeReason = '';
+@track isRevokingHalfDay = false;
 @track revokingRequestId = '';
 @track revokingRequestName = '';
 @track isRevoking = false;
+@track isTodayCancellation = false;
+@track isConvertingToHalfDay = false;
+@track convertHalfDayType = '';
     
+@track showCommentModal = false;
+@track selectedComment = '';
 
     
     // Half Day Type Options
@@ -127,9 +137,30 @@ export default class LeaveManagement extends LightningElement {
             year: this.currentYear 
         })
         .then(result => {
+            let expiringCount = 0;
+            let expiryMsg = '';
+            
             this.employeeLeaveBalances = result.map(balance => {
                 // Null safety checks
                 const leaveType = balance.Leave_Type__r || {};
+                
+                // Check for expiry within 7 days
+                if (balance.Expiry_Date__c && balance.Available__c > 0) {
+                    const today = new Date();
+                    today.setHours(0,0,0,0);
+                    const expiryDate = new Date(balance.Expiry_Date__c);
+                    const diffTime = expiryDate.getTime() - today.getTime();
+                    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+                    
+                    if (diffDays >= 0 && diffDays <= 7) {
+                        expiringCount++;
+                        if (!expiryMsg) {
+                            expiryMsg = `You have ${balance.Available__c} day(s) of ${leaveType.Leave_Type_Name__c || 'Comp Off'} expiring on ${balance.Expiry_Date__c}. Please utilize them.`;
+                        } else {
+                            expiryMsg = `You have multiple leave balances expiring soon. Please utilize them.`;
+                        }
+                    }
+                }
                 
                 return {
                     ...balance,
@@ -145,6 +176,14 @@ export default class LeaveManagement extends LightningElement {
                     Carried_Forward__c: balance.Carried_Forward__c || 0
                 };
             });
+            
+            if (expiringCount > 0) {
+                this.showExpiryAlert = true;
+                this.expiryAlertMessage = expiryMsg;
+            } else {
+                this.showExpiryAlert = false;
+            }
+            
             console.log('Leave Balances loaded:', this.employeeLeaveBalances.length);
         })
         .catch(error => {
@@ -234,28 +273,10 @@ loadAllLeaveRequests() {
                 const leaveType = request.Leave_Type__r || {};
                 const manager = request.Manager__r || {};
                 const approvedBy = request.Approved_By__r || {};
+                
 
-                // ===== REVOKE ELIGIBILITY - computed inline =====
-                let canRevoke = false;
-                if (request.Status__c === 'Pending') {
-                    const today = new Date();
-                    today.setHours(0, 0, 0, 0);
-
-                    const startDate = new Date(request.Start_Date__c);
-                    startDate.setHours(0, 0, 0, 0);
-
-                    if (today < startDate) {
-                        // Future leave — always revocable
-                        canRevoke = true;
-                    } else if (today.getTime() === startDate.getTime()) {
-                        // Today is the start date — only before 9 AM
-                        const now = new Date();
-                        const deadline = new Date();
-                        deadline.setHours(9, 0, 0, 0);
-                        canRevoke = now < deadline;
-                    }
-                    // today > startDate → canRevoke stays false
-                }
+                // ===== REVOKE ELIGIBILITY =====
+                let canRevoke = this.canRevokeRequest(request);
 
                 return {
                     ...request,
@@ -270,6 +291,7 @@ loadAllLeaveRequests() {
                     managerComments: request.Manager_Comments__c || 'N/A',
                     actionedByName: this.getActionedByName(request),
                     canRevoke: canRevoke,  // ✅ correctly inside return object
+                    hasLongComment: (request.Manager_Comments__c || '').length > 50,
                     Leave_Type__r: {
                         Leave_Type_Name__c: leaveType.Leave_Type_Name__c || 'Unknown',
                         Leave_Code__c: leaveType.Leave_Code__c || 'N/A'
@@ -367,6 +389,15 @@ isPublicHoliday(date) {
     /**
      * Filter handlers
      */
+    handleViewComment(event) {
+    this.selectedComment = event.currentTarget.dataset.comment;
+    this.showCommentModal = true;
+}
+
+closeCommentModal() {
+    this.showCommentModal = false;
+    this.selectedComment = '';
+}
     handleFilterAll() {
         this.currentFilter = 'all';
         this.applyFilter();
@@ -451,6 +482,12 @@ isPublicHoliday(date) {
 
     get todayDate() {
         return new Date().toISOString().split('T')[0];
+    }
+
+    get minStartDate() {
+        const date = new Date();
+        date.setDate(date.getDate() - 10);
+        return date.toISOString().split('T')[0];
     }
 
     get upcomingHolidaysCount() {
@@ -545,35 +582,74 @@ isPublicHoliday(date) {
  * Check for ANY overlapping leave requests (blocks all overlaps regardless of leave type)
  */
 async checkForOverlappingLeave() {
-    // Only check if both dates are selected
     if (!this.leaveRequest.Start_Date__c || !this.leaveRequest.End_Date__c) {
         this.showOverlapWarning = false;
         this.conflictingLeaves = [];
         return;
     }
-    
+
     try {
         const result = await checkOverlappingLeave({
             employeeId: this.employeeId,
             startDate: this.leaveRequest.Start_Date__c,
             endDate: this.leaveRequest.End_Date__c
         });
-        
+
         if (result.hasOverlap) {
-            this.showOverlapWarning = true;
-            this.conflictingLeaves = result.conflictingLeaves;
-            
-            // Build detailed warning message
-            if (result.conflictCount === 1) {
-                const leave = result.conflictingLeaves[0];
-                this.overlapWarningMessage = 
-                    `⚠️ OVERLAP DETECTED: You already have a ${leave.status} ${leave.leaveType} (${leave.leaveCode}) request (${leave.leaveRequestName}) from ${leave.startDate} to ${leave.endDate} (${leave.totalDays} days). You cannot apply for any leave on dates that already have existing leave requests.`;
+            // ✅ Half-day compatibility check
+            const isNewHalfDay = this.leaveRequest.Is_Half_Day__c;
+            const newHalfDayType = this.leaveRequest.Half_Day_Type__c;
+
+            const realConflicts = result.conflictingLeaves.filter(existing => {
+                const isSingleDay =
+                    this.leaveRequest.Start_Date__c === this.leaveRequest.End_Date__c &&
+                    existing.startDate === existing.endDate &&
+                    existing.startDate === this.leaveRequest.Start_Date__c;
+
+                // Both are half-days on the same single day
+                if (isSingleDay && isNewHalfDay && existing.isHalfDay) {
+                    // Block only if same half-day type
+                    return existing.halfDayType === newHalfDayType;
+                }
+
+                // New is half-day, existing is full-day on same date
+                if (isSingleDay && isNewHalfDay && !existing.isHalfDay) {
+                    return true; // Full day blocks half-day
+                }
+
+                // New is full-day, existing is half-day on overlapping date
+                if (!isNewHalfDay && existing.isHalfDay) {
+                    return true; // Full day range blocks even if existing is half-day
+                }
+
+                // Default: overlap exists
+                return true;
+            });
+
+            if (realConflicts.length > 0) {
+                this.showOverlapWarning = true;
+                this.conflictingLeaves = realConflicts;
+
+                if (realConflicts.length === 1) {
+                    const leave = realConflicts[0];
+                    const halfDayInfo = leave.isHalfDay
+                        ? ` (${leave.halfDayType} half-day)`
+                        : '';
+                    this.overlapWarningMessage =
+                        `⚠️ You already have a ${leave.status} ${leave.leaveType}${halfDayInfo} ` +
+                        `(${leave.leaveRequestName}) from ${leave.startDate} to ${leave.endDate}. ` +
+                        `Please cancel it first or choose different dates.`;
+                } else {
+                    this.overlapWarningMessage =
+                        `⚠️ You have ${realConflicts.length} existing leave requests overlapping ` +
+                        `these dates. Please cancel them first or choose different dates.`;
+                }
             } else {
-                this.overlapWarningMessage = 
-                    `⚠️ OVERLAP DETECTED: You have ${result.conflictCount} existing leave requests that overlap with these dates. You cannot apply for leave on dates that already have pending or approved leave requests.`;
+                // Conflicts existed but all were compatible half-days
+                this.showOverlapWarning = false;
+                this.conflictingLeaves = [];
+                this.overlapWarningMessage = '';
             }
-            
-            console.log('⚠️ Overlap detected:', this.conflictingLeaves);
         } else {
             this.showOverlapWarning = false;
             this.conflictingLeaves = [];
@@ -585,7 +661,6 @@ async checkForOverlappingLeave() {
         this.conflictingLeaves = [];
     }
 }
-
     
     /**
      * Handle Apply Leave Button
@@ -722,6 +797,13 @@ async checkForOverlappingLeave() {
      */
     handleEndDateChange(event) {
         this.leaveRequest.End_Date__c = event.target.value;
+            // ✅ Immediately validate end date vs start date
+    if (this.leaveRequest.End_Date__c < this.leaveRequest.Start_Date__c) {
+        this.showEligibilityMessage = true;
+        this.eligibilityMessage = 'End date must be greater than or equal to start date.';
+        this.calculatedDays = 0;
+        return; // Stop — no need to check holidays/overlaps yet
+    }
         this.calculateTotalDays();
 
         // Check for holiday conflicts
@@ -827,6 +909,14 @@ checkForHolidayConflicts() {
 
         const startDate = new Date(this.leaveRequest.Start_Date__c);
         const endDate = new Date(this.leaveRequest.End_Date__c);
+
+            // ✅ ADD THIS: Check end date is not before start date
+    if (endDate < startDate) {
+        this.calculatedDays = 0;
+        this.showEligibilityMessage = true;
+        this.eligibilityMessage = 'End date must be greater than or equal to start date.';
+        return;
+    }
         
         // Handle half-day leave
         //if (this.leaveRequest.Is_Half_Day__c) {
@@ -1019,16 +1109,46 @@ validateLeaveRequest() {
         return false;
     }
 
-     // NEW: Check for overlapping leave requests
-    if (this.showOverlapWarning) {
+    // Check if start date is more than 10 days in the past
+    const minDate = new Date();
+    minDate.setDate(minDate.getDate() - 10);
+    minDate.setHours(0,0,0,0);
+    const selectedStartDate = new Date(this.leaveRequest.Start_Date__c);
+    selectedStartDate.setHours(0,0,0,0);
+    
+    if (selectedStartDate < minDate) {
         LightningAlert.open({
-            message: 'You already have leave request(s) for the selected dates. Please cancel existing requests first or choose different dates.',
-            theme: 'Warning',
-            label: 'Overlapping Leave Detected'
+            message: 'Leave start date cannot be more than 10 calendar days in the past.',
+            theme: 'error',
+            label: 'Invalid Date Range'
         });
         return false;
     }
 
+        // ✅ ADD THIS CHECK FIRST — before calculatedDays check
+    if (this.leaveRequest.End_Date__c < this.leaveRequest.Start_Date__c) {
+        LightningAlert.open({
+            message: 'End date must be greater than or equal to start date.',
+            theme: 'error',
+            label: 'Invalid Date Range'
+        });
+        return false;
+    }
+
+     // NEW: Check for overlapping leave requests
+if (this.showOverlapWarning) {
+    const isHalfDayConflict = this.conflictingLeaves.some(l => l.isHalfDay);
+    LightningAlert.open({
+        message: isHalfDayConflict
+            ? 'You already have a half-day leave on this date. ' +
+              'You cannot apply the same half-day type twice, or apply a full-day leave on a date with an existing half-day leave.'
+            : 'You already have leave request(s) for the selected dates. ' +
+              'Please cancel existing requests first or choose different dates.',
+        theme: 'warning',
+        label: 'Overlapping Leave Detected'
+    });
+    return false;
+}
     // NEW: Check if calculated days is 0 or negative
     if (this.calculatedDays <= 0) {
         LightningAlert.open({
@@ -1082,25 +1202,27 @@ validateLeaveRequest() {
  * Check if a leave request can be revoked (client-side fast check)
  */
 canRevokeRequest(request) {
-    if (request.Status__c !== 'Pending') {
-        return false;
-    }
-    
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const startDate = new Date(request.Start_Date__c);
     startDate.setHours(0, 0, 0, 0);
+
+    if (request.Status__c !== 'Pending') {
+        if (request.Status__c === 'Approved') {
+            // Restriction: Only single full-day leaves can be revoked when Approved, and ONLY if the leave is for today
+            if (request.Is_Half_Day__c || request.Total_Days__c > 1 || today.getTime() !== startDate.getTime()) {
+                return false; 
+            }
+        } else {
+            return false;
+        }
+    }
     
     // Past start date — cannot revoke
     if (today > startDate) return false;
     
-    // Today is the start date — check if before 9 AM
-    if (today.getTime() === startDate.getTime()) {
-        const now = new Date();
-        const deadline = new Date();
-        deadline.setHours(9, 0, 0, 0);
-        if (now >= deadline) return false;
-    }
+    // The 12 PM deadline is now enforced during submission based on the chosen conversion type,
+    // so we return true here to keep the Revoke button visible all day on the start date.
     
     return true;
 }
@@ -1111,9 +1233,29 @@ canRevokeRequest(request) {
 handleRevokeLeave(event) {
     const requestId = event.currentTarget.dataset.id;
     const requestName = event.currentTarget.dataset.name;
+    const requestDate = event.currentTarget.dataset.startdate;
+
     this.revokingRequestId = requestId;
     this.revokingRequestName = requestName;
     this.revokeReason = '';
+    
+    // Check if the request being revoked is ALREADY a half day leave
+    const isHalfDayStr = event.currentTarget.dataset.ishalfday;
+    this.isRevokingHalfDay = (isHalfDayStr === 'true' || isHalfDayStr === true);
+    
+    // Check if it's today
+    if (requestDate) {
+        const today = new Date();
+        const start = new Date(requestDate);
+        this.isTodayCancellation = (
+            today.getFullYear() === start.getFullYear() && 
+            today.getMonth() === start.getMonth() && 
+            today.getDate() === start.getDate()
+        );
+    } else {
+        this.isTodayCancellation = false;
+    }
+    
     this.showRevokeModal = true;
 }
 
@@ -1124,6 +1266,17 @@ handleRevokeReasonChange(event) {
     this.revokeReason = event.target.value;
 }
 
+handleConvertToHalfDayChange(event) {
+    this.isConvertingToHalfDay = event.target.checked;
+    if (!this.isConvertingToHalfDay) {
+        this.convertHalfDayType = '';
+    }
+}
+
+handleConvertHalfDayTypeChange(event) {
+    this.convertHalfDayType = event.detail.value;
+}
+
 /**
  * Close revoke modal
  */
@@ -1132,6 +1285,8 @@ closeRevokeModal() {
     this.revokingRequestId = '';
     this.revokingRequestName = '';
     this.revokeReason = '';
+    this.isConvertingToHalfDay = false;
+    this.convertHalfDayType = '';
 }
 
 /**
@@ -1146,13 +1301,41 @@ async confirmRevokeLeave() {
         });
         return;
     }
+
+    if (this.isConvertingToHalfDay && !this.convertHalfDayType) {
+        await LightningAlert.open({
+            message: 'Please select which half of the day you need leave for (First Half or Second Half).',
+            theme: 'error',
+            label: 'Half Day Type Required'
+        });
+        return;
+    }
+
+    // Client-side 12 PM validation
+    if (this.isTodayCancellation) {
+        const now = new Date();
+        const deadline = new Date();
+        deadline.setHours(12, 0, 0, 0);
+        
+        if (now >= deadline) {
+            if (!this.isConvertingToHalfDay || this.convertHalfDayType !== 'First Half') {
+                await LightningAlert.open({
+                    message: 'After 12:00 PM, you can only revoke a full-day leave to convert it into a First Half leave.',
+                    theme: 'error',
+                    label: 'Deadline Passed'
+                });
+                return;
+            }
+        }
+    }
     
     this.isRevoking = true;
     
     try {
         const result = await revokeLeaveRequest({
             leaveRequestId: this.revokingRequestId,
-            revokeReason: this.revokeReason
+            revokeReason: this.revokeReason,
+            convertToHalfDayType: this.isConvertingToHalfDay ? this.convertHalfDayType : null
         });
         
         if (result.success) {

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>Default</label>
+    <protected>false</protected>
+    <values><field>Basic_Min_Pct_Of_CTC__c</field><value xsi:type="xsd:double">50</value></values>
+    <values><field>Allowance_Max_Pct_Of_CTC__c</field><value xsi:type="xsd:double">50</value></values>
+    <values><field>HRA_Counts_In_Allowance_Cap__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>Conveyance_Counts_In_Allowance_Cap__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>Special_Allowance_Counts__c</field><value xsi:type="xsd:boolean">true</value></values>
+    <values><field>Overtime_Wage_Multiplier__c</field><value xsi:type="xsd:double">2.0</value></values>
+    <values><field>Gratuity_Wage_Base__c</field><value xsi:type="xsd:string">Basic+DA</value></values>
+    <values><field>Leave_Encashment_Wage_Base__c</field><value xsi:type="xsd:string">Basic+DA</value></values>
+    <values><field>Validation_On_Structure_Save__c</field><value xsi:type="xsd:boolean">true</value></values>
+</CustomMetadata>

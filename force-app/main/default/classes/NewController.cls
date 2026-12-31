@@ -665,10 +665,9 @@ public static Map<String, Object> createODAttendance(Map<String, Object> payload
                     System.debug('Formatted checkIn: ' + fIn);
                     System.debug('Formatted checkOut: ' + fOut);
 
-                    // Record URL
-                   //String baseUrl = 'https://innovation-dream-9744--uatsandbox.sandbox.my.salesforce-sites.com/ODSiteApproval';
-                     String baseUrl =  'https://innovation-dream-9744.my.salesforce-sites.com/ODSiteApproval';
-                     String approvalUrl = baseUrl + '/apex/ODvfpage?id=' + newRecordId + '&emp=' + employeeId;
+                    // Record URL — dynamically resolved Site URL + HMAC-signed for Manager/Admin only (never expose emp action link)
+                    Id approverId = (users[0].ManagerId != null) ? users[0].ManagerId : null;
+                    String approvalUrl = buildODApprovalUrl(newRecordId, approverId);
 
                     // Build HTML email
                     String htmlBody =
@@ -714,14 +713,17 @@ public static Map<String, Object> createODAttendance(Map<String, Object> payload
                         '</table></td></tr></table>' +
                         '</body></html>';
 
+                    List<OrgWideEmailAddress> oweaList = [
+                        SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1
+                    ];
+                    Id oweaId = !oweaList.isEmpty() ? oweaList[0].Id : null;
+
                     Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
                     mail.setToAddresses(new List<String>{toEmail });
-// mail.setOrgWideEmailAddressId('0D2fs00000001tl');
-	OrgWideEmailAddress owea = [SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1];
-mail.setOrgWideEmailAddressId(owea.Id);
-                    if (String.isNotBlank(emp.Email)) {
-                        mail.setCcAddresses(new List<String>{ emp.Email });
+                    if (oweaId != null) {
+                        mail.setOrgWideEmailAddressId(oweaId);
                     }
+                    // Security: NEVER CC the submitting employee on the Manager's Approval Action email
                     mail.setSubject('OD Approval Required: ' + emp.Name + ' — ' + fDate);
                     mail.setHtmlBody(htmlBody);
                     mail.setSaveAsActivity(false);
@@ -744,6 +746,9 @@ mail.setOrgWideEmailAddressId(owea.Id);
 
                         if (emailOk) {
                             System.debug('✅ Email delivered to: ' + toEmail);
+                            sendODSubmissionReceiptToEmployee(
+                                emp, toName, fDate, workLoc, fIn, fOut, odReason, newRecordId, oweaId, result
+                            );
                             result.put('emailSent',    true);
                             result.put('emailMessage', 'Manager notified at ' + toEmail);
                         } else {
@@ -840,10 +845,8 @@ mail.setOrgWideEmailAddressId(owea.Id);
         String displayCheckIn  = formatTimeForEmail(checkInTime);
         String displayCheckOut = formatTimeForEmail(checkOutTime);
  
-        // Step 5: Build the Salesforce record URL
-       // String orgBaseUrl = 'https://innovation-dream-9744--uatsandbox.sandbox.my.salesforce-sites.com/ODSiteApproval';
-        String orgBaseUrl = 'https://innovation-dream-9744.my.salesforce-sites.com/ODSiteApproval';
-        String recordUrl  = orgBaseUrl + '/' + attendanceRecordId;
+        // Step 5: Build the signed Salesforce Site approval URL (dynamically resolved)
+        String recordUrl = buildODApprovalUrl(attendanceRecordId, employee.ManagerId);
  
         // Step 6: Build HTML email body
         String emailBody = buildODEmailBody(
@@ -858,10 +861,9 @@ mail.setOrgWideEmailAddressId(owea.Id);
             attendanceRecordId
         );
  
-        // Step 7: Send the email
+        // Step 7: Send the email ONLY to Manager (NEVER CC submitting employee with approval link)
         Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
         mail.setToAddresses(new List<String>{ employee.Manager.Email });
-        mail.setCcAddresses(new List<String>{ employee.Email }); // CC the employee
         mail.setSubject('OD Approval Required: ' + employee.Name + ' - ' + formattedDate);
         mail.setHtmlBody(emailBody);
         mail.setSaveAsActivity(false);
@@ -873,6 +875,10 @@ mail.setOrgWideEmailAddressId(owea.Id);
         if (results != null && !results.isEmpty()) {
             if (results[0].isSuccess()) {
                 System.debug('✅ OD approval email sent to: ' + employee.Manager.Email);
+                sendODSubmissionReceiptToEmployee(
+                    employee, employee.Manager.Name, formattedDate, workLocation,
+                    displayCheckIn, displayCheckOut, odReason, attendanceRecordId, null, null
+                );
             } else {
                 List<Messaging.SendEmailError> errors = results[0].getErrors();
                 String errMsg = !errors.isEmpty() ? errors[0].getMessage() : 'Unknown email error';
@@ -912,8 +918,7 @@ mail.setOrgWideEmailAddressId(owea.Id);
         String formattedDate   = odDate;
         String displayCheckIn  = formatTimeForEmail(checkInTime);
         String displayCheckOut = formatTimeForEmail(checkOutTime);
-        String orgBaseUrl      = URL.getOrgDomainUrl().toExternalForm();
-        String recordUrl       = orgBaseUrl + '/' + attendanceRecordId;
+        String recordUrl       = buildODApprovalUrl(attendanceRecordId, admins[0].Id);
  
         String emailBody = buildODEmailBody(
             employee.Name,
@@ -929,13 +934,168 @@ mail.setOrgWideEmailAddressId(owea.Id);
  
         Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
         mail.setToAddresses(new List<String>{ admins[0].Email });
-        mail.setCcAddresses(new List<String>{ employee.Email });
+        // Security: Never CC submitting employee on approval-action email
         mail.setSubject('OD Request (No Manager Assigned): ' + employee.Name + ' - ' + formattedDate);
         mail.setHtmlBody(emailBody);
         mail.setSaveAsActivity(false);
  
         Messaging.sendEmail(new List<Messaging.SingleEmailMessage>{ mail });
         System.debug('✅ Fallback OD email sent to admin: ' + admins[0].Email);
+        sendODSubmissionReceiptToEmployee(
+            employee, admins[0].Name + ' (Admin)', formattedDate, workLocation,
+            displayCheckIn, displayCheckOut, odReason, attendanceRecordId, null, null
+        );
+    }
+
+    @TestVisible
+    private static String cachedODSiteBaseUrl;
+
+    /**
+     * Dynamically resolves the active ODSiteApproval public Salesforce Site base URL
+     * from Site and SiteDetail metadata, falling back to the org domain URL if unavailable.
+     */
+    @TestVisible
+    private static String getODSiteBaseUrl() {
+        if (String.isNotBlank(cachedODSiteBaseUrl)) {
+            return cachedODSiteBaseUrl;
+        }
+        try {
+            List<Site> sites = [
+                SELECT Id
+                FROM Site
+                WHERE (Name = 'ODSiteApproval' OR UrlPathPrefix = 'ODSiteApproval')
+                AND Status = 'Active'
+                LIMIT 1
+            ];
+            if (!sites.isEmpty()) {
+                List<SiteDetail> details = [
+                    SELECT SecureUrl
+                    FROM SiteDetail
+                    WHERE DurableId = :sites[0].Id
+                    LIMIT 1
+                ];
+                if (!details.isEmpty() && String.isNotBlank(details[0].SecureUrl)) {
+                    cachedODSiteBaseUrl = details[0].SecureUrl.removeEnd('/');
+                    return cachedODSiteBaseUrl;
+                }
+            }
+        } catch (Exception ex) {
+            System.debug('Dynamic SiteDetail lookup fallback: ' + ex.getMessage());
+        }
+        return URL.getOrgDomainUrl().toExternalForm().removeEnd('/');
+    }
+
+    /** Builds a signed OD approval URL for the given attendance record and approver. */
+    @TestVisible
+    private static String buildODApprovalUrl(String recordId, Id approverId) {
+        String sig = generateODApprovalSignature(recordId, approverId);
+        return getODSiteBaseUrl() + '/apex/ODvfpage?id=' + recordId
+            + (approverId != null ? '&approver=' + approverId : '')
+            + '&sig=' + EncodingUtil.urlEncode(sig, 'UTF-8');
+    }
+
+    /** Generates tamper-proof HMAC-SHA256 signature binding OD record + approver + OrgId. */
+    public static String generateODApprovalSignature(String recordId, Id approverId) {
+        String orgId = UserInfo.getOrganizationId();
+        String approverStr = approverId != null ? String.valueOf(approverId) : 'ADMIN_FALLBACK';
+        Blob key = Blob.valueOf('ProHRM_OD_SIG_V1_' + orgId);
+        Blob payload = Blob.valueOf(String.valueOf(recordId) + '|' + approverStr + '|' + orgId);
+        return EncodingUtil.convertToHex(Crypto.generateMac('HmacSHA256', payload, key));
+    }
+
+    /** Sends a read-only confirmation receipt to the submitting employee (zero approval buttons/URLs). */
+    @TestVisible
+    private static void sendODSubmissionReceiptToEmployee(
+        User emp,
+        String managerName,
+        String odDate,
+        String workLoc,
+        String checkIn,
+        String checkOut,
+        String odReason,
+        String recordId,
+        Id oweaId,
+        Map<String, Object> resultOut
+    ) {
+        try {
+            if (emp == null || String.isBlank(emp.Email)) {
+                if (resultOut != null) {
+                    resultOut.put('employeeReceiptSent', false);
+                    resultOut.put('employeeReceiptError', 'Employee email missing');
+                }
+                return;
+            }
+
+            if (oweaId == null) {
+                List<OrgWideEmailAddress> oweaList = [
+                    SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1
+                ];
+                if (!oweaList.isEmpty()) {
+                    oweaId = oweaList[0].Id;
+                }
+            }
+
+            String htmlBody =
+                '<html><body style="font-family:Arial,sans-serif;margin:0;padding:0;background:#f4f4f4;">' +
+                '<table width="100%" cellpadding="0" cellspacing="0" style="padding:30px 0;"><tr><td align="center">' +
+                '<table width="600" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:8px;overflow:hidden;">' +
+                '<tr><td style="background:#0f766e;padding:20px 28px;">' +
+                '<h2 style="color:#fff;margin:0;font-size:18px;">OD Attendance Request Submitted</h2>' +
+                '<p style="color:#ccfbf1;margin:4px 0 0;font-size:12px;">Confirmation Receipt — Awaiting Manager Decision</p>' +
+                '</td></tr>' +
+                '<tr><td style="padding:22px 28px;font-size:14px;color:#333;">' +
+                '<p>Hi <strong>' + emp.Name + '</strong>,</p>' +
+                '<p>Your On Duty (OD) request for <strong>' + odDate + '</strong> (' + checkIn + ' – ' + checkOut + ') ' +
+                'at <strong>' + workLoc + '</strong> has been submitted to <strong>' + managerName + '</strong> for approval.</p>' +
+                '<p style="background:#f8fafc;border-left:4px solid #0f766e;padding:10px 14px;font-size:13px;color:#475569;">' +
+                '<strong>Reason:</strong> ' + (String.isNotBlank(odReason) ? odReason : '-') + '</p>' +
+                '<p style="font-size:12px;color:#64748b;">You will receive an update once your manager approves or rejects this request.</p>' +
+                '</td></tr>' +
+                '<tr><td style="background:#f8f8f8;padding:12px 28px;font-size:11px;color:#999;">Record: ' + recordId + '</td></tr>' +
+                '</table></td></tr></table></body></html>';
+
+            Messaging.SingleEmailMessage empMail = new Messaging.SingleEmailMessage();
+            empMail.setToAddresses(new List<String>{ emp.Email });
+            if (oweaId != null) {
+                empMail.setOrgWideEmailAddressId(oweaId);
+            }
+            empMail.setSubject('OD Request Submitted: ' + odDate);
+            empMail.setHtmlBody(htmlBody);
+            empMail.setSaveAsActivity(false);
+            empMail.setUseSignature(false);
+
+            Messaging.SendEmailResult[] empRes = Messaging.sendEmail(
+                new List<Messaging.SingleEmailMessage>{ empMail },
+                false
+            );
+            Boolean sentOk = (empRes != null && !empRes.isEmpty() && empRes[0].isSuccess());
+            if (sentOk) {
+                System.debug('✅ OD confirmation receipt sent to employee: ' + emp.Email);
+                if (resultOut != null) {
+                    resultOut.put('employeeReceiptSent', true);
+                }
+            } else {
+                String errDetail = '';
+                if (empRes != null && !empRes.isEmpty()) {
+                    for (Messaging.SendEmailError err : empRes[0].getErrors()) {
+                        errDetail += err.getStatusCode() + ': ' + err.getMessage() + '; ';
+                    }
+                } else {
+                    errDetail = 'Empty send results';
+                }
+                System.debug('⚠️ OD receipt send error: ' + errDetail);
+                if (resultOut != null) {
+                    resultOut.put('employeeReceiptSent', false);
+                    resultOut.put('employeeReceiptError', errDetail);
+                }
+            }
+        } catch (Exception ex) {
+            System.debug('OD receipt email warning: ' + ex.getMessage());
+            if (resultOut != null) {
+                resultOut.put('employeeReceiptSent', false);
+                resultOut.put('employeeReceiptError', ex.getMessage());
+            }
+        }
     }
  
     // ===================================================================

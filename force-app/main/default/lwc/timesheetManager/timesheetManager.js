@@ -4,6 +4,13 @@ import deleteTimesheetEntry from '@salesforce/apex/TimesheetController.deleteTim
 import { refreshApex } from '@salesforce/apex';
 import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 
+const LOCKED_APPROVAL_STATUSES = new Set([
+    'Submitted',
+    'WH Entry - Requested',
+    'Approved',
+    'WH Entry - Approved'
+]);
+
 export default class TimesheetManager extends LightningElement {
     @track timesheetEntries = [];
     wiredEntriesResult; // Hold the wired response
@@ -61,6 +68,7 @@ wiredEntries(result) {
             status: entry.Status__c,
             task: entry.Tasks__c,
             approvalStatus: entry.Approval_Status__c || 'Draft',
+            isLocked: LOCKED_APPROVAL_STATUSES.has(entry.Approval_Status__c || 'Draft'),
             statusClass: this.getStatusClass(entry.Status__c),
             employmentStatus: entry.Billing_Status__c, 
             approvalStatusClass: this.getApprovalStatusClass(entry.Approval_Status__c)
@@ -213,10 +221,13 @@ handleMonthlyWeekDetails(event) {
      getApprovalStatusClass(approvalStatus) {
         switch(approvalStatus) {
             case 'Approved':
+            case 'WH Entry - Approved':
                 return 'approval-approved';
             case 'Submitted':
+            case 'WH Entry - Requested':
                 return 'approval-submitted';
             case 'Rejected':
+            case 'WH Entry - Rejected':
                 return 'approval-rejected';
             case 'Draft':
             default:
@@ -229,9 +240,23 @@ handleMonthlyWeekDetails(event) {
 
     openModal() { this.modalEntry = null; this.isModalOpen = true; }
     
-    handleEditEntry(event) { this.modalEntry = event.detail.entry; this.isModalOpen = true; }
+    handleEditEntry(event) {
+        const entry = event.detail && event.detail.entry;
+        const status = entry ? (entry.Approval_Status__c || entry.approvalStatus || 'Draft') : 'Draft';
+        if (LOCKED_APPROVAL_STATUSES.has(status)) {
+            this.showToast('Locked Entry', 'Submitted or Approved entries cannot be edited.', 'warning');
+            return;
+        }
+        this.modalEntry = entry;
+        this.isModalOpen = true;
+    }
     handleDeleteEntry(event) {
     const entryId = event.detail.entryId;
+    const targetEntry = this.timesheetEntries.find(e => e.id === entryId);
+    if (targetEntry && targetEntry.isLocked) {
+        this.showToast('Locked Entry', 'Submitted or Approved entries cannot be deleted.', 'warning');
+        return;
+    }
     if (entryId) {
         deleteTimesheetEntry({ entryId })
             .then(() => {

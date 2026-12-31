@@ -23,7 +23,8 @@
                     variant="brand"
                     onclick={handleExportCSV}
                     disabled={isLoading}
-                    class="export-btn">
+                    class="export-btn"
+                    style="--slds-c-button-brand-color-background: #0070d2; --slds-c-button-brand-color-border: #0070d2; --slds-c-button-brand-color-background-hover: #005fb2; --slds-c-button-brand-color-border-hover: #005fb2; --sds-c-button-brand-color-background: #0070d2; --sds-c-button-brand-color-border: #0070d2; --sds-c-button-brand-color-background-hover: #005fb2; --sds-c-button-brand-color-border-hover: #005fb2; --slds-c-button-color-background: #0070d2; --sds-c-button-color-background: #0070d2;">
                 </lightning-button>
             </div>
         </div>
@@ -155,7 +156,7 @@
                     </div>
 
                     <!-- Department Dropdown -->
-                    <div class="filter-col">
+                    <div class="filter-col department-filter-col">
                         <label class="filter-label">Department</label>
                         <lightning-combobox
                             name="department"
@@ -163,7 +164,7 @@
                             placeholder="Select department"
                             options={departmentOptions}
                             onchange={handleDepartmentChange}
-                            class="filter-input">
+                            class="filter-input department-combobox">
                         </lightning-combobox>
                     </div>
                 </div>
@@ -176,7 +177,8 @@
                         icon-name="utility:search"
                         onclick={handleApplyFilters}
                         disabled={isLoading}
-                        class="apply-filters-btn">
+                        class="apply-filters-btn"
+                        style="--slds-c-button-brand-color-background: #0070d2; --slds-c-button-brand-color-border: #0070d2; --slds-c-button-brand-color-background-hover: #005fb2; --slds-c-button-brand-color-border-hover: #005fb2; --sds-c-button-brand-color-background: #0070d2; --sds-c-button-brand-color-border: #0070d2; --sds-c-button-brand-color-background-hover: #005fb2; --sds-c-button-brand-color-border-hover: #005fb2; --slds-c-button-color-background: #0070d2; --sds-c-button-color-background: #0070d2;">
                     </lightning-button>
                     <span class="filter-info">
                         <lightning-icon 
@@ -321,6 +323,17 @@
                                                 </lightning-icon>
                                             </div>
                                         </th>
+                                        <!-- 🟢 NEW: Status / Work Mode Column Header -->
+                                        <th class="sortable" data-field="status" onclick={handleSort}>
+                                            <div class="header-cell">
+                                                <span>Status / Work Mode</span>
+                                                <lightning-icon 
+                                                    icon-name="utility:arrowup"
+                                                    size="xx-small"
+                                                    class="sort-icon">
+                                                </lightning-icon>
+                                            </div>
+                                        </th>
                                         <th class="sortable numeric" data-field="checkInTime" onclick={handleSort}>
                                             <div class="header-cell">
                                                 <span>Check-in Time</span>
@@ -398,6 +411,12 @@
                                             <td class="manager-cell">{record.managerName}</td>
                                             <td class="department-cell">{record.department}</td>
                                             <td class="date-cell">{record.date}</td>
+                                            <!-- 🟢 NEW: Status / Work Mode Cell -->
+                                            <td class="status-cell">
+                                                <span class={record.statusBadgeClass}>
+                                                    {record.status}
+                                                </span>
+                                            </td>
                                             <td class="numeric-cell">{record.checkInTime}</td>
                                             <td class="numeric-cell">{record.checkOutTime}</td>
                                             <td class="numeric-cell hours-worked-cell">
@@ -420,33 +439,39 @@
                                                 </template>
                                             </td>
                                             <td class="actions-cell">
-                                                <lightning-button-menu 
-                                                    alternative-text="Actions"
-                                                    icon-size="x-small"
-                                                    menu-alignment="right"
-                                                    variant="border-filled">
-                                                    <lightning-menu-item 
-                                                        value="view" 
-                                                        label="View Details"
-                                                        icon-name="utility:preview"
-                                                        data-id={record.recordId}
-                                                        onclick={handleViewDetails}>
-                                                    </lightning-menu-item>
-                                                    <lightning-menu-item 
-                                                        value="edit" 
-                                                        label="Edit Record"
-                                                        icon-name="utility:edit"
-                                                        data-id={record.recordId}
-                                                        onclick={handleEditRecord}>
-                                                    </lightning-menu-item>
-                                                    <lightning-menu-item 
-                                                        value="export" 
-                                                        label="Export Individual"
-                                                        icon-name="utility:download"
-                                                        data-id={record.recordId}
-                                                        onclick={handleExportIndividual}>
-                                                    </lightning-menu-item>
-                                                </lightning-button-menu>
+                                                <!-- Show actions menu only if an actual check-in attendance record exists -->
+                                                <template if:true={record.hasAttendanceRecord}>
+                                                    <lightning-button-menu 
+                                                        alternative-text="Actions"
+                                                        icon-size="x-small"
+                                                        menu-alignment="right"
+                                                        variant="border-filled">
+                                                        <lightning-menu-item 
+                                                            value="view" 
+                                                            label="View Details"
+                                                            icon-name="utility:preview"
+                                                            data-id={record.recordId}
+                                                            onclick={handleViewDetails}>
+                                                        </lightning-menu-item>
+                                                        <lightning-menu-item 
+                                                            value="edit" 
+                                                            label="Edit Record"
+                                                            icon-name="utility:edit"
+                                                            data-id={record.recordId}
+                                                            onclick={handleEditRecord}>
+                                                        </lightning-menu-item>
+                                                        <lightning-menu-item 
+                                                            value="export" 
+                                                            label="Export Individual"
+                                                            icon-name="utility:download"
+                                                            data-id={record.recordId}
+                                                            onclick={handleExportIndividual}>
+                                                        </lightning-menu-item>
+                                                    </lightning-button-menu>
+                                                </template>
+                                                <template if:false={record.hasAttendanceRecord}>
+                                                    <span class="no-data">--</span>
+                                                </template>
                                             </td>
                                         </tr>
                                     </template>

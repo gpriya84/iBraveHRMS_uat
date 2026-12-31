@@ -12,6 +12,7 @@ import PT from '@salesforce/schema/Salary_Details__c.PT_Annual__c';
 import PF_ER from '@salesforce/schema/Salary_Details__c.PF_Contribution_Employer__c';
 import ESI_ER from '@salesforce/schema/Salary_Details__c.ESI_Employer_contribution_3_25__c';
 import HEALTH from '@salesforce/schema/Salary_Details__c.Health_Policy_Insurance__c';
+import GRATUITY from '@salesforce/schema/Salary_Details__c.Gratuity__c';
 import VAR_PAY from '@salesforce/schema/Salary_Details__c.Variable_Pay__c';
 import NET from '@salesforce/schema/Salary_Details__c.Net_Salary_In_Hand__c';
 import COMPANY from '@salesforce/schema/Salary_Details__c.Total_company_Contribution__c';
@@ -20,7 +21,7 @@ import CTC from '@salesforce/schema/Salary_Details__c.Total_CTC__c';
 const FIELDS = [
     BASIC, OTHER, HRA, BUCKET, GROSS,
     PF_EMP, ESI_EMP, PT,
-    PF_ER, ESI_ER, HEALTH,
+    PF_ER, ESI_ER, HEALTH, GRATUITY,
     VAR_PAY, NET,
     COMPANY, CTC
 ];
@@ -33,56 +34,61 @@ export default class SalaryAnnexure extends LightningElement {
     wiredRecord({ data, error }) {
         if (data) {
             this.record = data;
-            console.log('Salary record loaded:', JSON.stringify(data));
         }
         if (error) {
             console.error('Error loading Salary record:', error);
         }
     }
-    connectedCallback() {
-        console.log('recordId:', this.recordId);
-    }
 
     // ---- Annual values ----
-    get basicPayAnnual() { return this.record ? getFieldValue(this.record, BASIC) || 0 : 0; }
+    get basicPayAnnual() { return this.record ? (getFieldValue(this.record, BASIC) || 0) : 0; }
+    get otherAllowanceAnnual() { return this.record ? (getFieldValue(this.record, OTHER) || 0) : 0; }
+    get hraAnnual() { return this.record ? (getFieldValue(this.record, HRA) || 0) : 0; }
+    get bucketAnnual() { return this.record ? (getFieldValue(this.record, BUCKET) || 0) : 0; }
+    get grossAnnual() { return this.record ? (getFieldValue(this.record, GROSS) || 0) : 0; }
+    get pfEmpAnnual() { return this.record ? (getFieldValue(this.record, PF_EMP) || 0) : 0; }
+    get esiEmpAnnual() { return this.record ? (getFieldValue(this.record, ESI_EMP) || 0) : 0; }
+    get ptAnnual() { return this.record ? (getFieldValue(this.record, PT) || 0) : 0; }
 
-    get otherAllowanceAnnual() { return this.record ? getFieldValue(this.record, OTHER) || 0 : 0; }
-    get hraAnnual() { return this.record ? getFieldValue(this.record, HRA) || 0 : 0; }
-    get bucketAnnual() { return this.record ? getFieldValue(this.record, BUCKET) || 0 : 0; }
-    get grossAnnual() { return this.record ? getFieldValue(this.record, GROSS) || 0 : 0; }
-    get pfEmpAnnual() { return this.record ? getFieldValue(this.record, PF_EMP) || 0 : 0; }
-    get esiEmpAnnual() { return this.record ? getFieldValue(this.record, ESI_EMP) || 0 : 0; }
-    get ptAnnual() { return this.record ? getFieldValue(this.record, PT) || 0 : 0; }
-
-    // Calculated Total Deduction (Since field is missing)
     get totalDeductionAnnual() {
         return (this.pfEmpAnnual + this.esiEmpAnnual + this.ptAnnual);
     }
 
-    get netSalaryAnnual() { return this.record ? getFieldValue(this.record, NET) || 0 : 0; }
-    get pfEmployerAnnual() { return this.record ? getFieldValue(this.record, PF_ER) || 0 : 0; }
-    get esiEmployerAnnual() { return this.record ? getFieldValue(this.record, ESI_ER) || 0 : 0; }
-    get healthAnnual() { return this.record ? getFieldValue(this.record, HEALTH) || 0 : 0; }
-    get companyContributionAnnual() { return this.record ? getFieldValue(this.record, COMPANY) || 0 : 0; }
-    get variableAnnual() { return this.record ? getFieldValue(this.record, VAR_PAY) || 0 : 0; }
-    get ctcAnnual() { return this.record ? getFieldValue(this.record, CTC) || 0 : 0; }
+    get netSalaryAnnual() { return this.record ? (getFieldValue(this.record, NET) || 0) : 0; }
+    get pfEmployerAnnual() { return this.record ? (getFieldValue(this.record, PF_ER) || 0) : 0; }
+    get esiEmployerAnnual() { return this.record ? (getFieldValue(this.record, ESI_ER) || 0) : 0; }
+    get healthAnnual() { return this.record ? (getFieldValue(this.record, HEALTH) || 0) : 0; }
+    get gratuityAnnual() { return this.record ? (getFieldValue(this.record, GRATUITY) || 0) : 0; }
+    get companyContributionAnnual() { return this.record ? (getFieldValue(this.record, COMPANY) || 0) : 0; }
+    get variableAnnual() { return this.record ? (getFieldValue(this.record, VAR_PAY) || 0) : 0; }
+    get ctcAnnual() { return this.record ? (getFieldValue(this.record, CTC) || 0) : 0; }
 
     // ---- Monthly values ----
-    // ---- Monthly values ----
-    get basicPayMonthly() { return (this.basicPayAnnual / 12).toFixed(2); }
-    get otherAllowanceMonthly() { return (this.otherAllowanceAnnual / 12).toFixed(2); }
-    get hraMonthly() { return (this.hraAnnual / 12).toFixed(2); }
-    get bucketMonthly() { return (this.bucketAnnual / 12).toFixed(2); }
-    get grossMonthly() { return (this.grossAnnual / 12).toFixed(2); }
-    get pfEmpMonthly() { return (this.pfEmpAnnual / 12).toFixed(2); }
-    get esiEmpMonthly() { return (this.esiEmpAnnual / 12).toFixed(2); }
-    get ptMonthly() { return (this.ptAnnual / 12).toFixed(2); }
-    get totalDeductionMonthly() { return (this.totalDeductionAnnual / 12).toFixed(2); }
-    get netSalaryMonthly() { return (this.netSalaryAnnual / 12).toFixed(2); }
-    get pfEmployerMonthly() { return (this.pfEmployerAnnual / 12).toFixed(2); }
-    get esiEmployerMonthly() { return (this.esiEmployerAnnual / 12).toFixed(2); }
-    get healthMonthly() { return (this.healthAnnual / 12).toFixed(2); }
-    get companyContributionMonthly() { return (this.companyContributionAnnual / 12).toFixed(2); }
-    get variableMonthly() { return (this.variableAnnual / 12).toFixed(2); }
-    get ctcMonthly() { return (this.ctcAnnual / 12).toFixed(2); }
+    get basicPayMonthly() { return Math.round(this.basicPayAnnual / 12); }
+    get otherAllowanceMonthly() { return Math.round(this.otherAllowanceAnnual / 12); }
+    get hraMonthly() { return Math.round(this.hraAnnual / 12); }
+    get bucketMonthly() { return Math.round(this.bucketAnnual / 12); }
+    get grossMonthly() { 
+        return this.basicPayMonthly + this.otherAllowanceMonthly + this.hraMonthly + this.bucketMonthly; 
+    }
+    get pfEmpMonthly() { return Math.round(this.pfEmpAnnual / 12); }
+    get esiEmpMonthly() { return Math.round(this.esiEmpAnnual / 12); }
+    get ptMonthly() { return Math.round(this.ptAnnual / 12); }
+    get totalDeductionMonthly() { 
+        return this.pfEmpMonthly + this.esiEmpMonthly + this.ptMonthly; 
+    }
+    get netSalaryMonthly() { 
+        return this.grossMonthly - this.totalDeductionMonthly; 
+    }
+    get pfEmployerMonthly() { return Math.round(this.pfEmployerAnnual / 12); }
+    get esiEmployerMonthly() { return Math.round(this.esiEmployerAnnual / 12); }
+    get healthMonthly() { return Math.round(this.healthAnnual / 12); }
+    get gratuityMonthly() { return Math.round(this.gratuityAnnual / 12); }
+    get companyContributionMonthly() { 
+        return this.pfEmployerMonthly + this.esiEmployerMonthly + this.healthMonthly + this.gratuityMonthly; 
+    }
+    get variableMonthly() { return Math.round(this.variableAnnual / 12); }
+    get ctcMonthly() { 
+        return this.grossMonthly + this.companyContributionMonthly + this.variableMonthly; 
+    }
 }

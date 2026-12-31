@@ -682,4 +682,281 @@ static void testExpectedHoursWithHoliday() {
 
     System.assert(result.containsKey(u.Id));
 }
+
+@isTest
+static void testWeekendSaturdayAutoTagAndStuckDraftUnblock() {
+    Project__c proj = getSetupProject();
+    // Find Saturday of current ISO week
+    Date satDate = TimesheetController.getWeekStartDate(
+        TimesheetController.getWeekNumber(Date.today()), Date.today().year()
+    ).addDays(5);
+
+    Map<String,Object> satRow = new Map<String,Object>{
+        'Project__c'       => proj.Id,
+        'Date__c'          => String.valueOf(satDate),
+        'Tasks__c'         => 'Saturday Weekend Support',
+        'Status__c'        => 'Completed',
+        'Regular_Hours__c' => 6,
+        'Total_Hours__c'   => 6
+    };
+
+    Test.startTest();
+    List<Id> satIds = TimesheetController.createMultipleTimesheetEntries(new List<Map<String,Object>>{ satRow });
+    TimesheetEntry__c insertedSat = [
+        SELECT Id, Approval_Status__c, Approval_Token_WH__c, Token_Expiry_WH__c
+        FROM TimesheetEntry__c WHERE Id = :satIds[0]
+    ];
+    System.assertEquals('WH Entry - Requested', insertedSat.Approval_Status__c, 'Saturday entry must auto-tag WH Entry - Requested');
+    System.assertNotEquals(null, insertedSat.Approval_Token_WH__c, 'WH token must be populated');
+
+    // Verify getEntriesForWeek includes Saturday (+5)
+    Integer wk = TimesheetController.getWeekNumber(satDate);
+    List<TimesheetEntry__c> weekList = TimesheetController.getEntriesForWeek(wk, satDate.year());
+    Set<Id> returnedIds = new Set<Id>();
+    for (TimesheetEntry__c e : weekList) returnedIds.add(e.Id);
+    System.assert(returnedIds.contains(satIds[0]), 'getEntriesForWeek must include Saturday entries');
+
+    // Now simulate an older stuck Saturday Draft (created before fix) and unblock via submitWeeklyEntriesForApproval
+    insertedSat.Approval_Status__c = 'Draft';
+    insertedSat.Approval_Token_WH__c = null;
+    update insertedSat;
+
+    // Ensure Mon-Fri setup entries for the same week are Approved & Manager__c is populated
+    Timesheet__c wkSheet = getSetupSheet();
+    wkSheet.Manager__c = UserInfo.getUserId();
+    update wkSheet;
+
+    List<TimesheetEntry__c> others = [
+        SELECT Id, Approval_Status__c FROM TimesheetEntry__c
+        WHERE Id != :insertedSat.Id AND Timesheet__r.Employee__c = :UserInfo.getUserId()
+    ];
+    for (TimesheetEntry__c o : others) o.Approval_Status__c = 'Approved';
+    if (!others.isEmpty()) update others;
+
+    Map<String,Object> submitRes = TimesheetController.submitWeeklyEntriesForApproval(wk, satDate.year());
+    Test.stopTest();
+
+    System.assertEquals(true, submitRes.get('success'), 'Submitting week with stuck Saturday Draft must succeed');
+    TimesheetEntry__c unblocked = [
+        SELECT Approval_Status__c, Approval_Token_WH__c
+        FROM TimesheetEntry__c WHERE Id = :insertedSat.Id
+    ];
+    System.assertEquals('WH Entry - Requested', unblocked.Approval_Status__c, 'Stuck Saturday Draft must transition to WH Entry - Requested');
+    System.assertNotEquals(null, unblocked.Approval_Token_WH__c);
+}
+
+@isTest
+static void testRestrictedDatesAndCheckDateHelpers() {
+    Integer wk = TimesheetController.getWeekNumber(Date.today());
+    Map<String, Object> restricted = TimesheetController.getRestrictedDatesForWeek(wk, Date.today().year());
+    System.assert(restricted.containsKey('holidays'));
+    System.assert(restricted.containsKey('leaves'));
+    String futureErr = TimesheetController.checkDate(String.valueOf(Date.today().addDays(5)), null, 8);
+    System.assert(futureErr.contains('future'));
+    String okPast = TimesheetController.checkDate(String.valueOf(Date.today()), null, 8);
+    System.assertEquals('', okPast);
+}
+
+@isTest
+static void testLockedStatusBlocksEditAndDelete_WhileRejectedRemainsEditable() {
+    Timesheet__c ts = getSetupSheet();
+    Project__c proj = getSetupProject();
+    Date entryDate = TimesheetController.getWeekStartDate(
+        Integer.valueOf(ts.Week_Number__c),
+        Integer.valueOf(ts.Week_Year__c)
+    );
+
+    List<TimesheetEntry__c> statusEntries = new List<TimesheetEntry__c>();
+    for (String st : new List<String>{
+        'Submitted', 'WH Entry - Requested', 'Approved', 'WH Entry - Approved',
+        'Rejected', 'WH Entry - Rejected'
+    }) {
+        statusEntries.add(new TimesheetEntry__c(
+            Timesheet__c       = ts.Id,
+            Project__c         = proj.Id,
+            Date__c            = entryDate,
+            Tasks__c           = 'Status Test ' + st,
+            Regular_Hours__c   = 1,
+            Total_Hours__c     = 1,
+            Approval_Status__c = st,
+            Status__c          = 'Completed'
+        ));
+    }
+    insert statusEntries;
+
+    Test.startTest();
+    // 1. Submitted, WH Entry - Requested, Approved, WH Entry - Approved must block update & delete
+    for (Integer i = 0; i < 4; i++) {
+        TimesheetEntry__c lockedRec = statusEntries[i];
+        Boolean updateBlocked = false;
+        try {
+            TimesheetController.updateTimesheetEntry(new Map<String, Object>{
+                'Id'       => lockedRec.Id,
+                'Tasks__c' => 'Illegal Edit'
+            });
+        } catch (AuraHandledException ex) {
+            updateBlocked = ex.getMessage().contains('Cannot edit');
+        }
+        System.assert(updateBlocked, 'Expected update blocked for ' + lockedRec.Approval_Status__c);
+
+        Boolean deleteBlocked = false;
+        try {
+            TimesheetController.deleteTimesheetEntry(lockedRec.Id);
+        } catch (AuraHandledException ex) {
+            deleteBlocked = ex.getMessage().contains('Cannot delete');
+        }
+        System.assert(deleteBlocked, 'Expected delete blocked for ' + lockedRec.Approval_Status__c);
+    }
+
+    // 2. Rejected & WH Entry - Rejected must remain editable & deletable
+    for (Integer i = 4; i <= 5; i++) {
+        TimesheetEntry__c rejRec = statusEntries[i];
+        Id updatedId = TimesheetController.updateTimesheetEntry(new Map<String, Object>{
+            'Id'       => rejRec.Id,
+            'Tasks__c' => 'Fixed Rejected Entry'
+        });
+        System.assertEquals(rejRec.Id, updatedId);
+
+        Id deletedId = TimesheetController.deleteTimesheetEntry(rejRec.Id);
+        System.assertEquals(rejRec.Id, deletedId);
+    }
+
+    // 3. Guard checks for null/missing Id
+    Boolean nullBlocked = false;
+    try {
+        TimesheetController.deleteTimesheetEntry(null);
+    } catch (AuraHandledException ex) {
+        nullBlocked = true;
+    }
+    System.assert(nullBlocked, 'Expected exception when entryId is null');
+    Test.stopTest();
+}
+
+@isTest
+static void testLeaveRestrictions_FullDayPendingAndApproved_AndHalfDay5HrCap() {
+    Project__c proj = getSetupProject();
+    Leave_Type__c lt = new Leave_Type__c(Leave_Type_Name__c = 'Casual Leave', Leave_Code__c = 'CL', Is_Active__c = true);
+    insert lt;
+
+    // Use distinct past weekday dates so future-date rule never interferes
+    Date approvedFullDay = Date.newInstance(2026, 12, 1);  // Tue
+    Date pendingFullDay  = Date.newInstance(2026, 12, 2);  // Wed
+    Date halfDayApproved = Date.newInstance(2026, 12, 3);  // Thu
+    Date halfDayPending  = Date.newInstance(2026, 12, 4);  // Fri
+    Date cancelledDay    = Date.newInstance(2026, 12, 7);  // Mon
+
+    insert new List<Leave_Request__c>{
+        new Leave_Request__c(
+            Employee__c = UserInfo.getUserId(), Leave_Type__c = lt.Id,
+            Start_Date__c = approvedFullDay, End_Date__c = approvedFullDay,
+            Status__c = 'Approved', Is_Half_Day__c = false, Total_Days__c = 1, Reason__c = 'Test'
+        ),
+        new Leave_Request__c(
+            Employee__c = UserInfo.getUserId(), Leave_Type__c = lt.Id,
+            Start_Date__c = pendingFullDay, End_Date__c = pendingFullDay,
+            Status__c = 'Pending', Is_Half_Day__c = false, Total_Days__c = 1, Reason__c = 'Test'
+        ),
+        new Leave_Request__c(
+            Employee__c = UserInfo.getUserId(), Leave_Type__c = lt.Id,
+            Start_Date__c = halfDayApproved, End_Date__c = halfDayApproved,
+            Status__c = 'Approved', Is_Half_Day__c = true, Half_Day_Type__c = 'First Half', Total_Days__c = 0.5, Reason__c = 'Test'
+        ),
+        new Leave_Request__c(
+            Employee__c = UserInfo.getUserId(), Leave_Type__c = lt.Id,
+            Start_Date__c = halfDayPending, End_Date__c = halfDayPending,
+            Status__c = 'Pending', Is_Half_Day__c = true, Half_Day_Type__c = 'Second Half', Total_Days__c = 0.5, Reason__c = 'Test'
+        ),
+        new Leave_Request__c(
+            Employee__c = UserInfo.getUserId(), Leave_Type__c = lt.Id,
+            Start_Date__c = cancelledDay, End_Date__c = cancelledDay,
+            Status__c = 'Cancelled', Is_Half_Day__c = false, Total_Days__c = 1, Reason__c = 'Test'
+        )
+    };
+
+    Test.startTest();
+    // 1. checkDate blocks BOTH Approved and Pending full-day leaves
+    System.assert(TimesheetController.checkDate(String.valueOf(approvedFullDay), proj.Id, 2).contains('approved full-day leave'));
+    System.assert(TimesheetController.checkDate(String.valueOf(pendingFullDay), proj.Id, 2).contains('pending full-day leave'));
+    System.assertEquals('', TimesheetController.checkDate(String.valueOf(cancelledDay), proj.Id, 8));
+
+    // 2. checkDate allows <= 5 hrs and blocks > 5 hrs on Half-Day leave
+    System.assertEquals('', TimesheetController.checkDate(String.valueOf(halfDayApproved), proj.Id, 5));
+    System.assert(TimesheetController.checkDate(String.valueOf(halfDayApproved), proj.Id, 5.5).contains('5 hours'));
+    System.assert(TimesheetController.checkDate(String.valueOf(halfDayPending), proj.Id, 6).contains('pending half-day leave'));
+
+    // 3. getRestrictedDatesForWeek includes both Approved & Pending full-day leaves and halfDayLeaves metadata
+    Integer wk = TimesheetController.getWeekNumber(approvedFullDay);
+    Map<String, Object> restr = TimesheetController.getRestrictedDatesForWeek(wk, approvedFullDay.year());
+    Set<Date> fullLeaves = new Set<Date>((List<Date>) restr.get('leaves'));
+    System.assert(fullLeaves.contains(approvedFullDay), 'Approved full-day leave must be restricted');
+    System.assert(fullLeaves.contains(pendingFullDay), 'Pending full-day leave must be restricted');
+    System.assertEquals(2, ((List<Map<String, String>>) restr.get('halfDayLeaves')).size(), 'Both half-day leaves must be returned');
+
+    // 4. Server-side hard block on createTimesheetEntry for Approved & Pending full-day leaves
+    Boolean blockedApproved = false;
+    try {
+        TimesheetController.createTimesheetEntry(new Map<String, Object>{
+            'Project__c' => proj.Id, 'Date__c' => String.valueOf(approvedFullDay),
+            'Tasks__c' => 'Blocked', 'Status__c' => 'Completed', 'Total_Hours__c' => 1
+        });
+    } catch (AuraHandledException ex) { blockedApproved = true; }
+    System.assert(blockedApproved, 'Approved full-day leave must be blocked server-side');
+
+    Boolean blockedPending = false;
+    try {
+        TimesheetController.createMultipleTimesheetEntries(new List<Map<String, Object>>{
+            new Map<String, Object>{
+                'Project__c' => proj.Id, 'Date__c' => String.valueOf(pendingFullDay),
+                'Tasks__c' => 'Blocked', 'Status__c' => 'Completed', 'Total_Hours__c' => 1
+            }
+        });
+    } catch (AuraHandledException ex) { blockedPending = true; }
+    System.assert(blockedPending, 'Pending full-day leave must be blocked server-side');
+
+    // 5. Half-Day leave allows 3h + 2h = 5h, blocks additional 1h (= 6h), and blocks editing to 6h
+    Id hdEntry1 = TimesheetController.createTimesheetEntry(new Map<String, Object>{
+        'Project__c' => proj.Id, 'Date__c' => String.valueOf(halfDayApproved),
+        'Tasks__c' => 'Morning work', 'Status__c' => 'Completed', 'Regular_Hours__c' => 3, 'Total_Hours__c' => 3
+    });
+    Id hdEntry2 = TimesheetController.createTimesheetEntry(new Map<String, Object>{
+        'Project__c' => proj.Id, 'Date__c' => String.valueOf(halfDayApproved),
+        'Tasks__c' => 'Extra work', 'Status__c' => 'Completed', 'Regular_Hours__c' => 2, 'Total_Hours__c' => 2
+    });
+    System.assertNotEquals(null, hdEntry1);
+    System.assertNotEquals(null, hdEntry2);
+
+    Boolean blockedOver5 = false;
+    try {
+        TimesheetController.createTimesheetEntry(new Map<String, Object>{
+            'Project__c' => proj.Id, 'Date__c' => String.valueOf(halfDayApproved),
+            'Tasks__c' => 'Too much', 'Status__c' => 'Completed', 'Regular_Hours__c' => 1, 'Total_Hours__c' => 1
+        });
+    } catch (AuraHandledException ex) { blockedOver5 = ex.getMessage().contains('5 hours'); }
+    System.assert(blockedOver5, 'Cumulative hours > 5 on half-day leave must be blocked');
+
+    Boolean blockedBatchOver5 = false;
+    try {
+        TimesheetController.createMultipleTimesheetEntries(new List<Map<String, Object>>{
+            new Map<String, Object>{ 'Project__c' => proj.Id, 'Date__c' => String.valueOf(halfDayPending), 'Total_Hours__c' => 3 },
+            new Map<String, Object>{ 'Project__c' => proj.Id, 'Date__c' => String.valueOf(halfDayPending), 'Total_Hours__c' => 3 }
+        });
+    } catch (AuraHandledException ex) { blockedBatchOver5 = ex.getMessage().contains('5 hours'); }
+    System.assert(blockedBatchOver5, 'Combined batch hours > 5 on pending half-day leave must be blocked');
+
+    // Editing hdEntry1 from 3h -> 2h (= 4h total) succeeds, editing 2h -> 4h (= 6h total) fails
+    TimesheetController.updateTimesheetEntry(new Map<String, Object>{ 'Id' => hdEntry1, 'Regular_Hours__c' => 2, 'Total_Hours__c' => 2 });
+    Boolean blockedEditOver5 = false;
+    try {
+        TimesheetController.updateTimesheetEntry(new Map<String, Object>{ 'Id' => hdEntry1, 'Regular_Hours__c' => 4, 'Total_Hours__c' => 4 });
+    } catch (AuraHandledException ex) { blockedEditOver5 = ex.getMessage().contains('5 hours'); }
+    System.assert(blockedEditOver5, 'Editing entry to push half-day total > 5h must be blocked');
+
+    // 6. Cancelled leave must NOT block
+    Id cancelledOk = TimesheetController.createTimesheetEntry(new Map<String, Object>{
+        'Project__c' => proj.Id, 'Date__c' => String.valueOf(cancelledDay),
+        'Tasks__c' => 'Allowed', 'Status__c' => 'Completed', 'Regular_Hours__c' => 8, 'Total_Hours__c' => 8
+    });
+    System.assertNotEquals(null, cancelledOk);
+    Test.stopTest();
+}
 }

@@ -57,9 +57,8 @@ private class LeaveApprovalControllerTest {
             Is_Active__c    = true,
             Reason__c       = 'Test leave reason',
             Applied_Date__c = DateTime.now(),
-                    // Satisfy validation rules that fire on insert based on status
-        Rejection_Reason__c = (status == 'Rejected')  ? 'Test rejection reason'    : null,
-        Cancelled_Reason__c = (status == 'Cancelled') ? 'Test cancellation reason' : null
+            Rejection_Reason__c = (status == 'Rejected')  ? 'Test rejection reason'    : null,
+            Cancelled_Reason__c = (status == 'Cancelled') ? 'Test cancellation reason' : null
         );
         insert lr;
         return lr;
@@ -69,7 +68,7 @@ private class LeaveApprovalControllerTest {
     // HELPER: Build a PageReference with parameters
     // ===================================================================
     private static PageReference buildPage(String requestId, String managerId) {
-        PageReference pg = Page.LeaveApprovalPage; // adjust to your VF page name if different
+        PageReference pg = Page.LeaveApprovalPage;
         if (String.isNotBlank(requestId)) {
             pg.getParameters().put('id',  requestId);
         }
@@ -85,7 +84,6 @@ private class LeaveApprovalControllerTest {
     @isTest
     static void testConstructor_BlankRequestId() {
         PageReference pg = Page.LeaveApprovalPage;
-        // No params — requestId will be blank
         Test.setCurrentPage(pg);
 
         Test.startTest();
@@ -225,7 +223,6 @@ private class LeaveApprovalControllerTest {
         System.assertEquals('Approved', ctrl.actionTaken, 'actionTaken should be Approved');
         System.assertEquals(null,       ctrl.leaveRequest,'leaveRequest should be cleared');
 
-        // Verify DB update
         Leave_Request__c updated = [SELECT Status__c, Manager_Comments__c FROM Leave_Request__c WHERE Id = :lr.Id];
         System.assertEquals('Approved',                    updated.Status__c,          'Status should be Approved');
         System.assertEquals('Approved. Enjoy your leave.', updated.Manager_Comments__c,'Comments should be saved');
@@ -243,7 +240,7 @@ private class LeaveApprovalControllerTest {
 
         Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
         LeaveApprovalController ctrl = new LeaveApprovalController();
-        ctrl.leaveRequest = null; // simulate already processed
+        ctrl.leaveRequest = null;
 
         Test.startTest();
         PageReference result = ctrl.approveRequest();
@@ -342,7 +339,7 @@ private class LeaveApprovalControllerTest {
 
         Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
         LeaveApprovalController ctrl = new LeaveApprovalController();
-        ctrl.rejectionReason = ''; // blank — should add page message
+        ctrl.rejectionReason = '';
 
         Test.startTest();
         PageReference result = ctrl.rejectRequest();
@@ -351,10 +348,34 @@ private class LeaveApprovalControllerTest {
         System.assertEquals(null,  result,           'Should return null without processing');
         System.assertEquals(false, ctrl.showSuccess, 'showSuccess should stay false');
 
-        // Verify an ApexPages message was added
         List<ApexPages.Message> msgs = ApexPages.getMessages();
         System.assert(!msgs.isEmpty(), 'Should have a page message');
         System.assert(msgs[0].getSummary().contains('required'), 'Message should mention required');
+    }
+
+    // ===================================================================
+    // TEST: rejectRequest — null rejectionReason treated as blank
+    // ===================================================================
+    @isTest
+    static void testRejectRequest_NullReason_AddsMessage() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.rejectionReason = null; // null also treated as blank
+
+        Test.startTest();
+        PageReference result = ctrl.rejectRequest();
+        Test.stopTest();
+
+        System.assertEquals(null,  result,           'Should return null without processing');
+        System.assertEquals(false, ctrl.showSuccess, 'showSuccess should stay false');
+
+        List<ApexPages.Message> msgs = ApexPages.getMessages();
+        System.assert(!msgs.isEmpty(), 'Should have a page message for null reason');
     }
 
     // ===================================================================
@@ -414,7 +435,7 @@ private class LeaveApprovalControllerTest {
 
         Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
         LeaveApprovalController ctrl = new LeaveApprovalController();
-        ctrl.managerComments = null; // blank comments — email body skips manager comment row
+        ctrl.managerComments = null;
 
         Test.startTest();
         ctrl.cancelRequest();
@@ -445,8 +466,8 @@ private class LeaveApprovalControllerTest {
             SELECT Status__c, Rejected_Date__c, Manager_Comments__c
             FROM Leave_Request__c WHERE Id = :lr.Id
         ];
-        System.assertEquals('Rejected',   updated.Status__c,          'Status should be Rejected');
-        System.assertEquals(Date.today(), updated.Rejected_Date__c,   'Rejected_Date__c should be today');
+        System.assertEquals('Rejected',   updated.Status__c,        'Status should be Rejected');
+        System.assertEquals(Date.today(), updated.Rejected_Date__c, 'Rejected_Date__c should be today');
         System.assertEquals('Not approved due to staffing.', updated.Manager_Comments__c);
     }
 
@@ -471,7 +492,7 @@ private class LeaveApprovalControllerTest {
             SELECT Status__c, Approved_Date__c, Approved_By__c
             FROM Leave_Request__c WHERE Id = :lr.Id
         ];
-        System.assertEquals('Approved', updated.Status__c,     'Status should be Approved');
+        System.assertEquals('Approved', updated.Status__c,       'Status should be Approved');
         System.assertNotEquals(null,     updated.Approved_Date__c, 'Approved_Date__c should be set');
     }
 
@@ -497,8 +518,250 @@ private class LeaveApprovalControllerTest {
             SELECT Status__c, Cancelled_Date__c, Cancelled_Reason__c
             FROM Leave_Request__c WHERE Id = :lr.Id
         ];
-        System.assertEquals('Cancelled', updated.Status__c,           'Status should be Cancelled');
-        System.assertNotEquals(null,      updated.Cancelled_Date__c,   'Cancelled_Date__c should be set');
+        System.assertEquals('Cancelled', updated.Status__c,         'Status should be Cancelled');
+        System.assertNotEquals(null,      updated.Cancelled_Date__c, 'Cancelled_Date__c should be set');
         System.assertEquals('Cancellation reason provided.', updated.Cancelled_Reason__c);
+    }
+
+    // ===================================================================
+    // TEST: approveRequest — Approved_By__c is populated with managerId
+    // ===================================================================
+    @isTest
+    static void testApproveRequest_SetsApprovedBy() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.managerComments = 'Looks good.';
+
+        Test.startTest();
+        ctrl.approveRequest();
+        Test.stopTest();
+
+        Leave_Request__c updated = [SELECT Approved_By__c FROM Leave_Request__c WHERE Id = :lr.Id];
+        System.assertEquals(mgr.Id, updated.Approved_By__c, 'Approved_By__c should be set to managerId');
+    }
+
+    // ===================================================================
+    // TEST: cancelRequest — Approved_By__c is populated with managerId
+    // ===================================================================
+    @isTest
+    static void testCancelRequest_SetsApprovedBy() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.managerComments = 'Cancelled.';
+
+        Test.startTest();
+        ctrl.cancelRequest();
+        Test.stopTest();
+
+        Leave_Request__c updated = [SELECT Approved_By__c FROM Leave_Request__c WHERE Id = :lr.Id];
+        System.assertEquals(mgr.Id, updated.Approved_By__c, 'Approved_By__c should be set to managerId on cancel');
+    }
+
+    // ===================================================================
+    // TEST: rejectRequest — Approved_By__c is populated with managerId
+    // ===================================================================
+    @isTest
+    static void testRejectRequest_SetsApprovedBy() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.rejectionReason = 'Resource needed on-site.';
+
+        Test.startTest();
+        ctrl.rejectRequest();
+        Test.stopTest();
+
+        Leave_Request__c updated = [SELECT Approved_By__c FROM Leave_Request__c WHERE Id = :lr.Id];
+        System.assertEquals(mgr.Id, updated.Approved_By__c, 'Approved_By__c should be set to managerId on reject');
+    }
+
+    // ===================================================================
+    // TEST: approveRequest — no manager param (managerId is blank)
+    // ===================================================================
+    @isTest
+    static void testApproveRequest_NoManagerParam() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        // Only pass the request id, not the manager param
+        PageReference pg = Page.LeaveApprovalPage;
+        pg.getParameters().put('id', lr.Id);
+        Test.setCurrentPage(pg);
+
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.managerComments = 'No manager param test.';
+
+        Test.startTest();
+        PageReference result = ctrl.approveRequest();
+        Test.stopTest();
+
+        // Should still succeed — managerId will be blank/null
+        System.assertEquals(true,       ctrl.showSuccess, 'showSuccess should be true even without mgr param');
+        System.assertEquals('Approved', ctrl.actionTaken);
+    }
+
+    // ===================================================================
+    // TEST: cancelRequest — no manager param (managerId is blank)
+    // ===================================================================
+    @isTest
+    static void testCancelRequest_NoManagerParam() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        PageReference pg = Page.LeaveApprovalPage;
+        pg.getParameters().put('id', lr.Id);
+        Test.setCurrentPage(pg);
+
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.managerComments = 'Cancel without manager param.';
+
+        Test.startTest();
+        PageReference result = ctrl.cancelRequest();
+        Test.stopTest();
+
+        System.assertEquals(true,        ctrl.showSuccess, 'showSuccess should be true');
+        System.assertEquals('Cancelled', ctrl.actionTaken);
+    }
+
+    // ===================================================================
+    // TEST: rejectRequest — no manager param (managerId is blank)
+    // ===================================================================
+    @isTest
+    static void testRejectRequest_NoManagerParam() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        PageReference pg = Page.LeaveApprovalPage;
+        pg.getParameters().put('id', lr.Id);
+        Test.setCurrentPage(pg);
+
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.rejectionReason = 'Reject without manager param.';
+
+        Test.startTest();
+        PageReference result = ctrl.rejectRequest();
+        Test.stopTest();
+
+        System.assertEquals(true,       ctrl.showSuccess, 'showSuccess should be true');
+        System.assertEquals('Rejected', ctrl.actionTaken);
+    }
+
+    // ===================================================================
+    // TEST: All public getter properties are accessible after load
+    // ===================================================================
+    @isTest
+    static void testAllPublicProperties_Accessible() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+
+        Test.startTest();
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        Test.stopTest();
+
+        // Verify all public properties are populated and accessible
+        System.assertNotEquals(null, ctrl.leaveRequest,   'leaveRequest should not be null');
+        System.assertNotEquals(null, ctrl.employeeName,   'employeeName should not be null');
+        System.assertNotEquals(null, ctrl.employeeEmail,  'employeeEmail should not be null');
+        System.assertNotEquals(null, ctrl.leaveTypeName,  'leaveTypeName should not be null');
+        System.assertNotEquals(null, ctrl.startDate,      'startDate should not be null');
+        System.assertNotEquals(null, ctrl.endDate,        'endDate should not be null');
+        System.assertNotEquals(null, ctrl.totalDays,      'totalDays should not be null');
+        System.assertNotEquals(null, ctrl.reason,         'reason should not be null');
+        System.assertEquals(false,   ctrl.showSuccess,    'showSuccess defaults to false');
+        System.assertEquals(false,   ctrl.showError,      'showError defaults to false');
+        System.assertEquals(false,   ctrl.showInfo,       'showInfo defaults to false');
+    }
+
+    // ===================================================================
+    // TEST: managerComments and rejectionReason setters work correctly
+    // ===================================================================
+    @isTest
+    static void testSetterProperties() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+
+        ctrl.managerComments  = 'Test manager comment';
+        ctrl.rejectionReason  = 'Test rejection reason';
+
+        System.assertEquals('Test manager comment',  ctrl.managerComments,  'managerComments setter/getter should work');
+        System.assertEquals('Test rejection reason', ctrl.rejectionReason,  'rejectionReason setter/getter should work');
+    }
+
+    // ===================================================================
+    // TEST: approveRequest — empty string managerComments (edge case)
+    // ===================================================================
+    @isTest
+    static void testApproveRequest_EmptyStringComments() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.managerComments = ''; // empty string
+
+        Test.startTest();
+        PageReference result = ctrl.approveRequest();
+        Test.stopTest();
+
+        System.assertEquals(true,       ctrl.showSuccess, 'showSuccess should be true with empty comments');
+        System.assertEquals('Approved', ctrl.actionTaken, 'actionTaken should be Approved');
+    }
+
+    // ===================================================================
+    // TEST: cancelRequest — empty string managerComments (edge case)
+    // ===================================================================
+    @isTest
+    static void testCancelRequest_EmptyStringComments() {
+        User mgr = createManager();
+        User emp = createEmployee(mgr.Id);
+        Leave_Type__c lt = createLeaveType();
+        Leave_Request__c lr = createLeaveRequest(emp.Id, mgr.Id, lt.Id, 'Pending');
+
+        Test.setCurrentPage(buildPage(lr.Id, mgr.Id));
+        LeaveApprovalController ctrl = new LeaveApprovalController();
+        ctrl.managerComments = ''; // empty string — Salesforce stores as null in DB
+
+        Test.startTest();
+        PageReference result = ctrl.cancelRequest();
+        Test.stopTest();
+
+        System.assertEquals(true,        ctrl.showSuccess, 'showSuccess should be true');
+        System.assertEquals('Cancelled', ctrl.actionTaken);
+
+        Leave_Request__c updated = [SELECT Status__c, Cancelled_Reason__c FROM Leave_Request__c WHERE Id = :lr.Id];
+        System.assertEquals('Cancelled', updated.Status__c);
+        // Salesforce normalises empty string to null on DML — assert null or blank
+        System.assert(String.isBlank(updated.Cancelled_Reason__c), 'Cancelled_Reason__c should be blank/null for empty input');
     }
 }

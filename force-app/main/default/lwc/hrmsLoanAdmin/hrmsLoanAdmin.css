@@ -1,0 +1,79 @@
+.loan-header-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+}
+
+.kpi-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-left-width: 4px;
+    border-radius: 6px;
+    padding: 12px 14px;
+}
+.kpi-blue { border-left-color: #2563eb; }
+.kpi-green { border-left-color: #16a34a; }
+.kpi-amber { border-left-color: #d97706; }
+.kpi-slate { border-left-color: #64748b; }
+
+.kpi-label {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #64748b;
+    font-weight: 600;
+}
+.kpi-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin-top: 2px;
+}
+.kpi-sub {
+    font-size: 0.75rem;
+    color: #64748b;
+}
+
+.table-scroll-box {
+    overflow-x: auto;
+    border-radius: 6px;
+}
+
+.progress-track {
+    width: 100%;
+    height: 7px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    overflow: hidden;
+}
+.progress-fill {
+    height: 100%;
+    background: #16a34a;
+    border-radius: 999px;
+    transition: width 0.3s ease;
+}
+
+.override-tag {
+    font-size: 11px;
+    color: #b45309;
+    font-weight: 600;
+}
+
+.balance-due {
+    color: #b91c1c;
+}
+.balance-clear {
+    color: #15803d;
+}
+
+.badge-completed {
+    background: #dbeafe;
+    color: #1e40af;
+    font-weight: 600;
+}
+
+.emi-preview-box {
+    background: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1e3a8a;
+}

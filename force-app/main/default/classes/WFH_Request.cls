@@ -75,38 +75,192 @@ public without sharing class WFH_Request {
         return workingDays;
     }
 
-    @AuraEnabled(cacheable=false)
-    public static Map<String, Object> checkOverlappingRequests(Date startDate, Date endDate, Id employeeId) {
-        Map<String, Object> result = new Map<String, Object>();
-        Id currentUserId = UserInfo.getUserId();
-        try {
-            List<Work_from_home_Request__c> overlappingRequests = [
-                SELECT Id, Start_Date__c, End_Date__c, Status__c, Employee__c
+    /* =====================================================
+       Week & Cumulative Working Days Helper Methods
+       - Standard work week: Monday to Sunday
+       - Cumulative calculation counts: 'Approved', 'Pending', 'Pending HR Approval'
+       - Excludes: 'Rejected' and 'Cancelled'
+    ====================================================== */
+    public static Date getWeekStartMonday(Date d) {
+        if (d == null) return null;
+        DateTime dt = DateTime.newInstance(d, Time.newInstance(0, 0, 0, 0));
+        Integer dayNum = Integer.valueOf(dt.format('u')); // 1=Mon ... 7=Sun
+        return d.addDays(-(dayNum - 1));
+    }
+
+    public static Date getWeekEndSunday(Date d) {
+        if (d == null) return null;
+        return getWeekStartMonday(d).addDays(6);
+    }
+
+    public static Integer getMaxWeeklyCumulativeWFHDays(Id employeeId, Date startDate, Date endDate, Id excludeRequestId) {
+        if (employeeId == null || startDate == null || endDate == null) {
+            return 0;
+        }
+
+        Date rangeStart = getWeekStartMonday(startDate);
+        Date rangeEnd = getWeekEndSunday(endDate);
+
+        List<Work_from_home_Request__c> existingRequests;
+        if (excludeRequestId != null) {
+            existingRequests = [
+                SELECT Id, Start_Date__c, End_Date__c, Status__c
                 FROM Work_from_home_Request__c
-                WHERE Employee__c = :currentUserId
+                WHERE Employee__c = :employeeId
                 AND Is_Active__c = true
-                AND Status__c IN ('Pending', 'Approved', 'Pending HR Approval')
-                AND (Start_Date__c <= :endDate AND End_Date__c >= :startDate)
-                ORDER BY Start_Date__c LIMIT 50
+                AND Status__c IN ('Approved', 'Pending', 'Pending HR Approval')
+                AND (Start_Date__c <= :rangeEnd AND End_Date__c >= :rangeStart)
+                AND Id != :excludeRequestId
             ];
-            if (!overlappingRequests.isEmpty()) {
-                result.put('hasOverlap', true);
-                String message = 'You already have Work From Home request(s) for the following dates:\n\n';
-                for (Work_from_home_Request__c req : overlappingRequests) {
-                    message += '• ' + req.Start_Date__c.format() + ' to ' + req.End_Date__c.format() + ' (' + req.Status__c + ')\n';
+        } else {
+            existingRequests = [
+                SELECT Id, Start_Date__c, End_Date__c, Status__c
+                FROM Work_from_home_Request__c
+                WHERE Employee__c = :employeeId
+                AND Is_Active__c = true
+                AND Status__c IN ('Approved', 'Pending', 'Pending HR Approval')
+                AND (Start_Date__c <= :rangeEnd AND End_Date__c >= :rangeStart)
+            ];
+        }
+
+        Set<Date> holidays = getPublicHolidays(rangeStart, rangeEnd);
+
+        Integer maxWeeklyCount = 0;
+        Date currentWeekStart = rangeStart;
+
+        while (currentWeekStart <= rangeEnd) {
+            Date currentWeekEnd = currentWeekStart.addDays(6);
+            Set<Date> weekWorkingWFHDays = new Set<Date>();
+
+            // 1. Working days of target request in this week
+            Date cur = (startDate > currentWeekStart) ? startDate : currentWeekStart;
+            Date limitEnd = (endDate < currentWeekEnd) ? endDate : currentWeekEnd;
+            while (cur <= limitEnd) {
+                DateTime dt = DateTime.newInstance(cur, Time.newInstance(0, 0, 0, 0));
+                Integer dow = Integer.valueOf(dt.format('u'));
+                if (dow != 6 && dow != 7 && !holidays.contains(cur)) {
+                    weekWorkingWFHDays.add(cur);
                 }
-                message += '\nPlease select different dates or cancel the existing request first.';
-                result.put('message', message);
-            } else {
-                result.put('hasOverlap', false);
-                result.put('message', '');
+                cur = cur.addDays(1);
             }
-        } catch (Exception e) {
+
+            // 2. Working days of existing active requests in this week
+            for (Work_from_home_Request__c ex : existingRequests) {
+                Date exCur = (ex.Start_Date__c > currentWeekStart) ? ex.Start_Date__c : currentWeekStart;
+                Date exLimitEnd = (ex.End_Date__c < currentWeekEnd) ? ex.End_Date__c : currentWeekEnd;
+                while (exCur <= exLimitEnd) {
+                    DateTime dt = DateTime.newInstance(exCur, Time.newInstance(0, 0, 0, 0));
+                    Integer dow = Integer.valueOf(dt.format('u'));
+                    if (dow != 6 && dow != 7 && !holidays.contains(exCur)) {
+                        weekWorkingWFHDays.add(exCur);
+                    }
+                    exCur = exCur.addDays(1);
+                }
+            }
+
+            if (weekWorkingWFHDays.size() > maxWeeklyCount) {
+                maxWeeklyCount = weekWorkingWFHDays.size();
+            }
+
+            currentWeekStart = currentWeekStart.addDays(7);
+        }
+
+        return maxWeeklyCount;
+    }
+
+    public static Boolean requiresHRApproval(Work_from_home_Request__c req) {
+        if (req == null) return false;
+
+        Integer workingDays = req.Number_of_Days__c != null
+            ? Integer.valueOf(req.Number_of_Days__c)
+            : calculateWorkingDays(req.Start_Date__c, req.End_Date__c);
+
+        if (workingDays >= 3) {
+            return true;
+        }
+
+        Integer maxWeeklyDays = getMaxWeeklyCumulativeWFHDays(
+            req.Employee__c, req.Start_Date__c, req.End_Date__c, req.Id
+        );
+        return maxWeeklyDays > 2;
+    }
+
+   @AuraEnabled(cacheable=false)
+public static Map<String, Object> checkOverlappingRequests(Date startDate, Date endDate, Id employeeId) {
+    Map<String, Object> result = new Map<String, Object>();
+    Id currentUserId = UserInfo.getUserId();
+    
+    try {
+        // ── 1. Check existing WFH requests (existing logic) ──────────────
+        List<Work_from_home_Request__c> overlappingWFH = [
+            SELECT Id, Start_Date__c, End_Date__c, Status__c
+            FROM Work_from_home_Request__c
+            WHERE Employee__c = :currentUserId
+            AND Is_Active__c = true
+            AND Status__c IN ('Pending', 'Approved', 'Pending HR Approval')
+            AND (Start_Date__c <= :endDate AND End_Date__c >= :startDate)
+            ORDER BY Start_Date__c
+            LIMIT 50
+        ];
+
+        if (!overlappingWFH.isEmpty()) {
+            String message = 'You already have Work From Home request(s) for the following dates:\n\n';
+            for (Work_from_home_Request__c req : overlappingWFH) {
+                message += '• ' + req.Start_Date__c.format() + ' to ' 
+                         + req.End_Date__c.format() + ' (' + req.Status__c + ')\n';
+            }
+            message += '\nPlease select different dates or cancel the existing request first.';
+            result.put('hasOverlap', true);
+            result.put('message', message);
+            result.put('hasLeaveConflict', false);
+            return result;
+        }
+
+        // ── 2. ✅ NEW: Check existing Leave requests on the same dates ────
+        List<Leave_Request__c> overlappingLeaves = [
+            SELECT Id, Name, Start_Date__c, End_Date__c,
+                   Is_Half_Day__c, Half_Day_Type__c,
+                   Leave_Type__r.Leave_Type_Name__c, Status__c
+            FROM Leave_Request__c
+            WHERE Employee__c = :currentUserId
+            AND Is_Active__c = true
+            AND Status__c IN ('Pending', 'Approved')
+            AND (Start_Date__c <= :endDate AND End_Date__c >= :startDate)
+            LIMIT 1
+        ];
+
+        if (!overlappingLeaves.isEmpty()) {
+            Leave_Request__c l = overlappingLeaves[0];
+            String halfDayInfo = l.Is_Half_Day__c
+                ? ' (' + l.Half_Day_Type__c + ' half-day)'
+                : '';
             result.put('hasOverlap', false);
             result.put('message', '');
+            result.put('hasLeaveConflict', true);
+            result.put('conflictingLeave', new Map<String, Object>{
+                'startDate'   => String.valueOf(l.Start_Date__c),
+                'endDate'     => String.valueOf(l.End_Date__c),
+                'isHalfDay'   => l.Is_Half_Day__c,
+                'halfDayType' => l.Half_Day_Type__c != null ? l.Half_Day_Type__c : '',
+                'leaveType'   => l.Leave_Type__r.Leave_Type_Name__c,
+                'status'      => l.Status__c
+            });
+            return result;
         }
-        return result;
+
+        // ── 3. No conflicts ───────────────────────────────────────────────
+        result.put('hasOverlap', false);
+        result.put('message', '');
+        result.put('hasLeaveConflict', false);
+        
+    } catch (Exception e) {
+        result.put('hasOverlap', false);
+        result.put('message', '');
+        result.put('hasLeaveConflict', false);
     }
+    
+    return result;
+}
 
     /* =====================================================
        Submit WFH Request
@@ -151,18 +305,45 @@ public without sharing class WFH_Request {
                 );
             }
 
+			// ✅ ADD: Also block if any Leave request exists on these dates
+List<Leave_Request__c> leaveConflicts = [
+    SELECT Id, Name, Start_Date__c, End_Date__c,
+           Is_Half_Day__c, Half_Day_Type__c,
+           Leave_Type__r.Leave_Type_Name__c, Status__c
+    FROM Leave_Request__c
+    WHERE Employee__c = :emp.Id
+    AND Is_Active__c = true
+    AND Status__c IN ('Pending', 'Approved')
+    AND (Start_Date__c <= :wfhRequest.End_Date__c 
+         AND End_Date__c >= :wfhRequest.Start_Date__c)
+    LIMIT 1
+];
+
+if (!leaveConflicts.isEmpty()) {
+    Leave_Request__c lc = leaveConflicts[0];
+    String halfDayInfo = lc.Is_Half_Day__c
+        ? ' (' + lc.Half_Day_Type__c + ' half-day)'
+        : '';
+    throw new AuraHandledException(
+        'You have a ' + lc.Status__c + ' ' 
+        + lc.Leave_Type__r.Leave_Type_Name__c + halfDayInfo 
+        + ' leave request from ' + lc.Start_Date__c.format() 
+        + ' to ' + lc.End_Date__c.format() 
+        + '. WFH cannot be submitted on leave dates.'
+    );
+}
+
             Integer workingDays = calculateWorkingDays(wfhRequest.Start_Date__c, wfhRequest.End_Date__c);
 
             if (workingDays == 0)
                 throw new AuraHandledException('No working days found in the selected date range.');
 
-             // ✅ REPLACE WITH THIS (clean short message):
-        if (workingDays > 5) {
-            throw new AuraHandledException(
-                'WFH requests above 5 days require Management approval. ' +
-                'Please contact your Manager and HR directly to get approval.'
-            );
-        }
+            if (workingDays > 5) {
+                throw new AuraHandledException(
+                    'WFH requests above 5 days require Management approval. ' +
+                    'Please contact your Manager and HR directly to get approval.'
+                );
+            }
 
             wfhRequest.Employee__c         = emp.Id;
             wfhRequest.Manager__c          = emp.ManagerId;
@@ -171,26 +352,15 @@ public without sharing class WFH_Request {
             wfhRequest.Is_Active__c        = true;
             wfhRequest.Year__c             = String.valueOf(wfhRequest.Start_Date__c.year());
             wfhRequest.Number_of_Days__c   = workingDays;
-
-            // ================================================================
-            // CHANGE 2: Always starts at Manager level with Pending status
-            // ================================================================
             wfhRequest.Status__c           = 'Pending';
             wfhRequest.Approval_Level__c   = 'Manager';
-
-            // ================================================================
-            // CHANGE 3: Clear approval fields on fresh submission
-            // ================================================================
-            wfhRequest.HR_Approval_Status__c     = null;
-            wfhRequest.HR_Comments__c            = null;
-            wfhRequest.Comments__c       = null;
+            wfhRequest.HR_Approval_Status__c      = null;
+            wfhRequest.HR_Comments__c             = null;
+            wfhRequest.Comments__c                = null;
             wfhRequest.Manager_Approval_Status__c = null;
 
             insert wfhRequest;
 
-            // ================================================================
-            // CHANGE 4: Email always goes to Manager first (Level 1)
-            // ================================================================
             sendEmailToManager(wfhRequest, emp, workingDays);
 
             return wfhRequest.Id;
@@ -203,7 +373,7 @@ public without sharing class WFH_Request {
     }
 
     /* =====================================================
-       CHANGE 5: Manager Decision
+       Manager Decision
        - 1-2 days approved  → Final: Status = Approved
        - 3-5 days approved  → Status = Pending HR Approval + email HR
        - Any rejection      → Final: Status = Rejected
@@ -224,7 +394,7 @@ public without sharing class WFH_Request {
                 throw new AuraHandledException('This request is no longer pending Manager approval.');
 
             wfh.Manager_Approval_Status__c = decision;
-            wfh.Comments__c        = comments;
+            wfh.Comments__c                = comments;
 
             if (decision == 'Rejected') {
                 wfh.Status__c = 'Rejected';
@@ -232,15 +402,15 @@ public without sharing class WFH_Request {
                 sendRejectionEmailToEmployee(wfh, 'Manager', comments);
 
             } else if (decision == 'Approved') {
-                Integer days = Integer.valueOf(wfh.Number_of_Days__c);
+                Boolean needsHR = requiresHRApproval(wfh);
 
-                if (days <= 2) {
-                    // 1-2 days: Manager is final approver
+                if (!needsHR) {
+                    // 1-2 days and weekly cumulative <= 2: Manager is final approver
                     wfh.Status__c = 'Approved';
                     update wfh;
                     sendApprovalEmailToEmployee(wfh, 'Manager');
                 } else {
-                    // 3-5 days: Escalate to HR for Level 2
+                    // 3-5 days OR cumulative weekly days > 2: Escalate to HR for Level 2
                     wfh.Status__c         = 'Pending HR Approval';
                     wfh.Approval_Level__c = 'HR';
                     update wfh;
@@ -255,7 +425,7 @@ public without sharing class WFH_Request {
     }
 
     /* =====================================================
-       CHANGE 6: HR Final Decision
+       HR Final Decision
        Approved → Status = Approved
        Rejected → Status = Rejected
     ====================================================== */
@@ -299,7 +469,8 @@ public without sharing class WFH_Request {
         return [
             SELECT Id, Start_Date__c, End_Date__c, Number_of_Days__c,
                    Reason__c, Status__c, Approval_Level__c,
-                   Manager_Approval_Status__c, HR_Approval_Status__c
+                   Manager_Approval_Status__c, HR_Approval_Status__c,
+                   Cancelled_Date__c, Cancelled_Reason__c
             FROM Work_from_home_Request__c
             WHERE Employee__c = :UserInfo.getUserId()
             AND Is_Active__c = true
@@ -308,9 +479,8 @@ public without sharing class WFH_Request {
     }
 
     /* =====================================================
-       CHANGE 7: Email — Level 1 to Manager
-       TO: Manager | CC: none
-       Includes 2-level notice banner for 3-5 day requests
+       Email — Level 1 to Manager
+       Table fields: Employee, Start Date, End Date, Reason only
     ====================================================== */
     private static void sendEmailToManager(
         Work_from_home_Request__c wfh,
@@ -320,46 +490,56 @@ public without sharing class WFH_Request {
         try {
             if (employee.Manager.Email == null) return;
 
-            Boolean needsHR = (workingDays >= 3);
+            Boolean needsHR = requiresHRApproval(wfh);
 
             Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
             mail.setToAddresses(new List<String>{ employee.Manager.Email });
             mail.setSubject(
-                'WFH Request – Level 1 Approval Needed | ' + employee.Name +
+                'WFH Request – ' + (needsHR ? 'Level 1 Approval Needed' : 'Approval Needed') +
+                ' | ' + employee.Name +
                 ' (' + workingDays + ' day' + (workingDays > 1 ? 's' : '') + ')'
             );
 
             OrgWideEmailAddress owea = [SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1];
             mail.setOrgWideEmailAddressId(owea.Id);
 
-            //String baseUrl     = 'https://innovation-dream-9744--uatsandbox.sandbox.my.salesforce-sites.com/WFHApprovalSite';
-            String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHApprovalSite';
+            String baseUrl = URL.getOrgDomainUrl().toExternalForm().contains('--')
+                ? 'https://innovation-dream-9744--uatsandbox.sandbox.my.salesforce-sites.com/WFHApprovalSite'
+                : 'https://innovation-dream-9744.my.salesforce-sites.com/WFHApprovalSite';
             String approvalUrl = baseUrl + '/apex/WFHApprovalPage?id=' + wfh.Id;
 
             String body = '<html><body style="font-family:Arial,sans-serif;">';
-            body += '<h2 style="color:#0176d3;">WFH Request – Manager Approval Required (Level 1)</h2>';
+            body += '<h2 style="color:#0176d3;">WFH Request – '
+                  + (needsHR ? 'Manager Approval Required (Level 1 of 2)' : 'Approval Required')
+                  + '</h2>';
 
             if (needsHR) {
+                Integer weeklyCumulative = getMaxWeeklyCumulativeWFHDays(wfh.Employee__c, wfh.Start_Date__c, wfh.End_Date__c, wfh.Id);
+                String reasonDetail = (workingDays >= 3)
+                    ? 'This request is for ' + workingDays + ' working days.'
+                    : 'This request is for ' + workingDays + ' day(s), bringing the weekly cumulative total to ' + weeklyCumulative + ' working days (exceeding the 2-day limit).';
+
                 body += '<div style="background:#fff3cd;border-left:4px solid #f57c00;padding:10px 14px;'
                       + 'border-radius:4px;margin-bottom:16px;font-size:13px;color:#92400e;">'
                       + '<strong>&#9432; 2-Level Approval Required</strong><br/>'
-                      + 'This request is ' + workingDays + ' days. After your approval, '
+                      + reasonDetail + ' After your approval, '
                       + 'it will be forwarded to HR for final approval.'
                       + '</div>';
             }
 
             body += '<p>Dear ' + employee.Manager.Name + ',</p>';
             body += '<p><strong>' + employee.Name + '</strong> has submitted a WFH request '
-                  + 'requiring your approval' + (needsHR ? ' (Level 1 of 2)' : ' (Final)') + '.</p>';
+                  + 'requiring your approval'
+                  + (needsHR ? ' (Level 1 of 2).' : '.') + '</p>';
 
-            body += buildDetailsTable(wfh, employee, workingDays, needsHR ? 'Manager (Level 1 of 2)' : 'Manager (Final)');
+            // ── Trimmed table: Employee, Start Date, End Date, Reason only ──
+            body += buildDetailsTable(wfh, employee);
 
             body += '<div style="text-align:center;margin:30px 0;">';
             body += '<a href="' + approvalUrl + '" style="background-color:#0176d3;color:white;'
                   + 'padding:14px 28px;text-decoration:none;border-radius:6px;'
                   + 'display:inline-block;font-weight:bold;">Review &amp; Approve / Reject</a>';
             body += '</div>';
-           // body += buildFooter();
             body += '</body></html>';
 
             mail.setHtmlBody(body);
@@ -371,9 +551,8 @@ public without sharing class WFH_Request {
     }
 
     /* =====================================================
-       CHANGE 8: Email — Level 2 to HR
-       TO: HR (AppSettings.getHrEmail()) | CC: Manager
-       Only triggered after Manager approves 3-5 day request
+       Email — Level 2 to HR
+       TO: HR | CC: Manager
     ====================================================== */
     private static void sendEmailToHR(
         Work_from_home_Request__c wfh,
@@ -393,16 +572,23 @@ public without sharing class WFH_Request {
                 mail.setCcAddresses(new List<String>{ wfh.Manager__r.Email });
             }
 
+            Integer requestDays = Integer.valueOf(wfh.Number_of_Days__c);
+            Integer weeklyDays = getMaxWeeklyCumulativeWFHDays(wfh.Employee__c, wfh.Start_Date__c, wfh.End_Date__c, wfh.Id);
+            String daysLabel = (requestDays >= 3)
+                ? requestDays + ' days'
+                : requestDays + ' days (Weekly Total: ' + weeklyDays + ' days)';
+
             mail.setSubject(
                 'WFH Request – Level 2 HR Approval Needed | ' + wfh.Employee__r.Name +
-                ' (' + Integer.valueOf(wfh.Number_of_Days__c) + ' days) – Manager Approved'
+                ' (' + daysLabel + ') – Manager Approved'
             );
 
             OrgWideEmailAddress owea = [SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1];
             mail.setOrgWideEmailAddressId(owea.Id);
 
-           // String baseUrl     = 'https://innovation-dream-9744--uatsandbox.sandbox.my.salesforce-sites.com/WFHApprovalSite';
-String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHApprovalSite';
+            String baseUrl = URL.getOrgDomainUrl().toExternalForm().contains('--')
+                ? 'https://innovation-dream-9744--uatsandbox.sandbox.my.salesforce-sites.com/WFHApprovalSite'
+                : 'https://innovation-dream-9744.my.salesforce-sites.com/WFHApprovalSite';
             String approvalUrl = baseUrl + '/apex/WFHApprovalPage?id=' + wfh.Id;
 
             String body = '<html><body style="font-family:Arial,sans-serif;">';
@@ -418,16 +604,15 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
             body += '<p><strong>' + wfh.Employee__r.Name + '</strong>\'s WFH request has been '
                   + 'approved by their Manager and now requires your final approval.</p>';
 
+            // ── Trimmed table: Employee, Start Date, End Date, Reason + Manager block ──
             body += '<table border="1" cellpadding="10" cellspacing="0"'
                   + ' style="border-collapse:collapse;width:100%;max-width:600px;">';
             body += '<tr style="background:#f3f3f3;"><td><strong>Employee</strong></td><td>' + wfh.Employee__r.Name + '</td></tr>';
-            body += '<tr><td><strong>Email</strong></td><td>' + wfh.Employee__r.Email + '</td></tr>';
-            body += '<tr style="background:#f3f3f3;"><td><strong>Start Date</strong></td><td>' + wfh.Start_Date__c.format() + '</td></tr>';
-            body += '<tr><td><strong>End Date</strong></td><td>' + wfh.End_Date__c.format() + '</td></tr>';
-            body += '<tr style="background:#f3f3f3;"><td><strong>Working Days</strong></td><td>' + Integer.valueOf(wfh.Number_of_Days__c) + '</td></tr>';
+            body += '<tr><td><strong>Start Date</strong></td><td>' + wfh.Start_Date__c.format() + '</td></tr>';
+            body += '<tr style="background:#f3f3f3;"><td><strong>End Date</strong></td><td>' + wfh.End_Date__c.format() + '</td></tr>';
             body += '<tr><td><strong>Reason</strong></td><td>' + wfh.Reason__c + '</td></tr>';
             body += '<tr style="background:#f0eafa;"><td><strong>Manager</strong></td><td>' + wfh.Manager__r.Name + '</td></tr>';
-            body += '<tr style="background:#f0eafa;"><td><strong>Manager comments</strong></td>'
+            body += '<tr style="background:#f0eafa;"><td><strong>Manager Comments</strong></td>'
                   + '<td>' + (String.isNotBlank(managerComments) ? managerComments : '—') + '</td></tr>';
             body += '<tr style="background:#e8f5e9;"><td><strong>Level 1 (Manager)</strong></td>'
                   + '<td><span style="color:#2e7d32;font-weight:bold;">&#10003; Approved</span></td></tr>';
@@ -440,7 +625,6 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
                   + 'padding:14px 28px;text-decoration:none;border-radius:6px;'
                   + 'display:inline-block;font-weight:bold;">Review &amp; Give Final Approval</a>';
             body += '</div>';
-           // body += buildFooter();
             body += '</body></html>';
 
             mail.setHtmlBody(body);
@@ -452,7 +636,7 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
     }
 
     /* =====================================================
-       CHANGE 9: Notify employee when escalated to HR
+       Notify employee when escalated to HR
     ====================================================== */
     private static void sendEscalationEmailToEmployee(
         Work_from_home_Request__c wfh,
@@ -477,15 +661,13 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
                   + ' style="border-collapse:collapse;width:100%;max-width:500px;">';
             body += '<tr style="background:#f3f3f3;"><td><strong>Start Date</strong></td><td>' + wfh.Start_Date__c.format() + '</td></tr>';
             body += '<tr><td><strong>End Date</strong></td><td>' + wfh.End_Date__c.format() + '</td></tr>';
-            body += '<tr style="background:#f3f3f3;"><td><strong>Working Days</strong></td><td>' + Integer.valueOf(wfh.Number_of_Days__c) + '</td></tr>';
-            body += '<tr><td><strong>Manager comments</strong></td><td>' + (String.isNotBlank(managerComments) ? managerComments : '—') + '</td></tr>';
+            body += '<tr style="background:#f3f3f3;"><td><strong>Manager Comments</strong></td><td>' + (String.isNotBlank(managerComments) ? managerComments : '—') + '</td></tr>';
             body += '<tr style="background:#e8f5e9;"><td><strong>Level 1 (Manager)</strong></td>'
                   + '<td><span style="color:#2e7d32;font-weight:bold;">&#10003; Approved</span></td></tr>';
             body += '<tr style="background:#fff3cd;"><td><strong>Level 2 (HR)</strong></td>'
                   + '<td><span style="color:#f57c00;font-weight:bold;">Pending</span></td></tr>';
             body += '</table>';
             body += '<p style="color:#666;font-size:12px;">You will be notified once HR reviews your request.</p>';
-           // body += buildFooter();
             body += '</body></html>';
 
             mail.setHtmlBody(body);
@@ -497,7 +679,7 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
     }
 
     /* =====================================================
-       CHANGE 10: Notify employee — Approved (final)
+       Notify employee — Approved (final)
     ====================================================== */
     private static void sendApprovalEmailToEmployee(Work_from_home_Request__c wfh, String approvedBy) {
         try {
@@ -514,10 +696,8 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
             body += '<table border="1" cellpadding="10" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:500px;">';
             body += '<tr style="background:#f3f3f3;"><td><strong>Start Date</strong></td><td>' + wfh.Start_Date__c.format() + '</td></tr>';
             body += '<tr><td><strong>End Date</strong></td><td>' + wfh.End_Date__c.format() + '</td></tr>';
-            body += '<tr style="background:#f3f3f3;"><td><strong>Working Days</strong></td><td>' + Integer.valueOf(wfh.Number_of_Days__c) + '</td></tr>';
             body += '<tr style="background:#e8f5e9;"><td><strong>Status</strong></td><td><span style="color:#2e7d32;font-weight:bold;">Approved</span></td></tr>';
             body += '</table>';
-            //body += buildFooter();
             body += '</body></html>';
             mail.setHtmlBody(body);
             Messaging.sendEmail(new List<Messaging.SingleEmailMessage>{ mail });
@@ -527,7 +707,7 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
     }
 
     /* =====================================================
-       CHANGE 11: Notify employee — Rejected
+       Notify employee — Rejected
     ====================================================== */
     private static void sendRejectionEmailToEmployee(Work_from_home_Request__c wfh, String rejectedBy, String comments) {
         try {
@@ -544,11 +724,9 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
             body += '<table border="1" cellpadding="10" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:500px;">';
             body += '<tr style="background:#f3f3f3;"><td><strong>Start Date</strong></td><td>' + wfh.Start_Date__c.format() + '</td></tr>';
             body += '<tr><td><strong>End Date</strong></td><td>' + wfh.End_Date__c.format() + '</td></tr>';
-            body += '<tr style="background:#f3f3f3;"><td><strong>Working Days</strong></td><td>' + Integer.valueOf(wfh.Number_of_Days__c) + '</td></tr>';
-            body += '<tr><td><strong>Reason for rejection</strong></td><td>' + (String.isNotBlank(comments) ? comments : '—') + '</td></tr>';
+            body += '<tr style="background:#f3f3f3;"><td><strong>Reason for Rejection</strong></td><td>' + (String.isNotBlank(comments) ? comments : '—') + '</td></tr>';
             body += '<tr style="background:#ffe4e4;"><td><strong>Status</strong></td><td><span style="color:#ba0517;font-weight:bold;">Rejected</span></td></tr>';
             body += '</table>';
-           // body += buildFooter();
             body += '</body></html>';
             mail.setHtmlBody(body);
             Messaging.sendEmail(new List<Messaging.SingleEmailMessage>{ mail });
@@ -558,41 +736,36 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
     }
 
     /* =====================================================
-       Helper: shared details table
+       Helper: Manager notification table
+       Fields: Employee, Start Date, End Date, Reason only
     ====================================================== */
-    private static String buildDetailsTable(Work_from_home_Request__c wfh, User employee, Integer workingDays, String approvalLevelLabel) {
-        String t = '<table border="1" cellpadding="10" cellspacing="0" style="border-collapse:collapse;width:100%;max-width:600px;">';
+    private static String buildDetailsTable(Work_from_home_Request__c wfh, User employee) {
+        String t = '<table border="1" cellpadding="10" cellspacing="0"'
+                 + ' style="border-collapse:collapse;width:100%;max-width:600px;">';
         t += '<tr style="background:#f3f3f3;"><td><strong>Employee</strong></td><td>' + employee.Name + '</td></tr>';
-        t += '<tr><td><strong>Email</strong></td><td>' + employee.Email + '</td></tr>';
-        t += '<tr style="background:#f3f3f3;"><td><strong>Start Date</strong></td><td>' + wfh.Start_Date__c.format() + '</td></tr>';
-        t += '<tr><td><strong>End Date</strong></td><td>' + wfh.End_Date__c.format() + '</td></tr>';
-        t += '<tr style="background:#f3f3f3;"><td><strong>Working Days</strong></td><td>' + workingDays + '</td></tr>';
+        t += '<tr><td><strong>Start Date</strong></td><td>' + wfh.Start_Date__c.format() + '</td></tr>';
+        t += '<tr style="background:#f3f3f3;"><td><strong>End Date</strong></td><td>' + wfh.End_Date__c.format() + '</td></tr>';
         t += '<tr><td><strong>Reason</strong></td><td>' + wfh.Reason__c + '</td></tr>';
-        t += '<tr style="background:#f0f4ff;"><td><strong>Approval Level</strong></td><td><strong>' + approvalLevelLabel + '</strong></td></tr>';
-        t += '<tr style="background:#fff3cd;"><td><strong>Status</strong></td><td><span style="color:#f57c00;font-weight:bold;">Pending Approval</span></td></tr>';
         t += '</table>';
         return t;
     }
 
     /* =====================================================
-       Helper: email footer
+       Check employee WFH request for a given date
     ====================================================== */
-   
-
- @AuraEnabled(cacheable=false)
+    @AuraEnabled(cacheable=false)
     public static Map<String, Object> checkEmployeeWFHRequest(
             String employeeId, String checkDate) {
-        
+
         Map<String, Object> result = new Map<String, Object>();
         try {
             Date targetDate = Date.valueOf(checkDate);
 
-            // ⚠️ Replace object/field API names to match YOUR org schema
             List<Work_from_home_Request__c> requests = [
                 SELECT Id, Status__c, Start_Date__c, End_Date__c
-                FROM   	Work_from_home_Request__c
+                FROM   Work_from_home_Request__c
                 WHERE  Employee__c    = :employeeId
-                  AND  Status__c     IN ('Pending', 'Approved')
+                  AND  Status__c     IN ('Pending', 'Approved', 'Pending HR Approval')
                   AND  Start_Date__c <= :targetDate
                   AND  End_Date__c   >= :targetDate
                 LIMIT 1
@@ -612,6 +785,249 @@ String baseUrl  = 'https://innovation-dream-9744.my.salesforce-sites.com/WFHAppr
             result.put('error',           e.getMessage());
         }
         return result;
+    }
+
+    /* =====================================================
+       Cancel / Revoke WFH Request by Employee
+       Allowed when:
+       - Request is Pending, Pending HR Approval (Cancel), or Approved (Revoke)
+       - End_Date__c >= Date.today()
+       - Not already Cancelled or Rejected
+       Supports Option B: partial remaining-day revoke for ongoing/multi-day Approved WFH
+    ====================================================== */
+    @AuraEnabled
+    public static Map<String, Object> cancelWorkFromHomeRequest(Id wfhRequestId, String cancelReason) {
+        return revokeOrCancelWorkFromHomeRequest(wfhRequestId, cancelReason, null);
+    }
+
+    @AuraEnabled
+    public static Map<String, Object> revokeOrCancelWorkFromHomeRequest(
+        Id wfhRequestId,
+        String cancelReason,
+        Date effectiveFromDate
+    ) {
+        Map<String, Object> response = new Map<String, Object>();
+        try {
+            if (wfhRequestId == null) {
+                throw new AuraHandledException('Request ID is required.');
+            }
+
+            Work_from_home_Request__c wfh = [
+                SELECT Id, Status__c, Start_Date__c, End_Date__c, Number_of_Days__c,
+                       Reason__c, Employee__c, Employee__r.Name, Employee__r.Email,
+                       Manager__c, Manager__r.Name, Manager__r.Email,
+                       Approval_Level__c, Manager_Approval_Status__c, Comments__c
+                FROM Work_from_home_Request__c
+                WHERE Id = :wfhRequestId
+                LIMIT 1
+            ];
+
+            Id currentUserId = UserInfo.getUserId();
+            if (wfh.Employee__c != currentUserId) {
+                throw new AuraHandledException('You can only cancel your own Work From Home requests.');
+            }
+
+            if (wfh.Status__c == 'Cancelled') {
+                throw new AuraHandledException('This request is already cancelled.');
+            }
+
+            if (wfh.Status__c == 'Rejected') {
+                throw new AuraHandledException('Rejected requests cannot be cancelled.');
+            }
+
+            if (wfh.End_Date__c < Date.today()) {
+                throw new AuraHandledException('Past Work From Home requests cannot be cancelled.');
+            }
+
+            String previousStatus = wfh.Status__c;
+            Boolean isRevoke = (previousStatus == 'Approved');
+            Date todayDt = Date.today();
+
+            if (effectiveFromDate != null) {
+                if (effectiveFromDate < todayDt) {
+                    throw new AuraHandledException('Revoke effective date cannot be in the past.');
+                }
+                if (effectiveFromDate > wfh.End_Date__c) {
+                    throw new AuraHandledException('Revoke effective date cannot be after the WFH End Date.');
+                }
+            }
+
+            String defaultReason = isRevoke ? 'Revoked by employee' : 'Cancelled by employee';
+            String resolvedReason = String.isNotBlank(cancelReason) ? cancelReason : defaultReason;
+
+            // Partial / Remaining-Day Revoke for ongoing or multi-day Approved requests
+            if (isRevoke && effectiveFromDate != null && effectiveFromDate > wfh.Start_Date__c) {
+                Date originalEndDate = wfh.End_Date__c;
+                Date keptEndDate = effectiveFromDate.addDays(-1);
+                Integer keptDays = calculateWorkingDays(wfh.Start_Date__c, keptEndDate);
+                Integer revokedDays = calculateWorkingDays(effectiveFromDate, originalEndDate);
+
+                if (keptDays > 0 && revokedDays > 0) {
+                    wfh.End_Date__c = keptEndDate;
+                    wfh.Number_of_Days__c = keptDays;
+                    update wfh;
+
+                    Work_from_home_Request__c revokedAudit = new Work_from_home_Request__c(
+                        Employee__c         = wfh.Employee__c,
+                        Manager__c          = wfh.Manager__c,
+                        Start_Date__c       = effectiveFromDate,
+                        End_Date__c         = originalEndDate,
+                        Number_of_Days__c   = revokedDays,
+                        Reason__c           = wfh.Reason__c,
+                        Status__c           = 'Cancelled',
+                        Cancelled_Date__c   = System.now(),
+                        Cancelled_By__c     = currentUserId,
+                        Cancelled_Reason__c = resolvedReason,
+                        Approval_Level__c   = wfh.Approval_Level__c
+                    );
+                    insert revokedAudit;
+
+                    sendCancellationEmailToManager(
+                        wfh, previousStatus, resolvedReason,
+                        true, effectiveFromDate, originalEndDate, keptDays, revokedDays
+                    );
+
+                    response.put('success', true);
+                    response.put('isRevoke', true);
+                    response.put('isPartialRevoke', true);
+                    response.put('keptDays', keptDays);
+                    response.put('revokedDays', revokedDays);
+                    response.put(
+                        'message',
+                        'Approved WFH revoked from ' + effectiveFromDate.format() + ' to ' + originalEndDate.format()
+                        + '. Earlier days (' + keptDays + ') remain Approved.'
+                    );
+                    return response;
+                }
+            }
+
+            // Full Cancel (Pending) or Full Revoke (Approved)
+            if (isRevoke && wfh.Start_Date__c < todayDt && effectiveFromDate == null) {
+                // Safeguard: default ongoing full-date call from Today so past dates aren't silently wiped unless intentional
+                Date keptEndDate = todayDt.addDays(-1);
+                Integer keptDays = calculateWorkingDays(wfh.Start_Date__c, keptEndDate);
+                Integer revokedDays = calculateWorkingDays(todayDt, wfh.End_Date__c);
+                if (keptDays > 0 && revokedDays > 0) {
+                    Date originalEndDate = wfh.End_Date__c;
+                    wfh.End_Date__c = keptEndDate;
+                    wfh.Number_of_Days__c = keptDays;
+                    update wfh;
+
+                    insert new Work_from_home_Request__c(
+                        Employee__c         = wfh.Employee__c,
+                        Manager__c          = wfh.Manager__c,
+                        Start_Date__c       = todayDt,
+                        End_Date__c         = originalEndDate,
+                        Number_of_Days__c   = revokedDays,
+                        Reason__c           = wfh.Reason__c,
+                        Status__c           = 'Cancelled',
+                        Cancelled_Date__c   = System.now(),
+                        Cancelled_By__c     = currentUserId,
+                        Cancelled_Reason__c = resolvedReason,
+                        Approval_Level__c   = wfh.Approval_Level__c
+                    );
+
+                    sendCancellationEmailToManager(
+                        wfh, previousStatus, resolvedReason,
+                        true, todayDt, originalEndDate, keptDays, revokedDays
+                    );
+
+                    response.put('success', true);
+                    response.put('isRevoke', true);
+                    response.put('isPartialRevoke', true);
+                    response.put('message', 'Approved WFH revoked from today (' + todayDt.format() + ') onward.');
+                    return response;
+                }
+            }
+
+            wfh.Status__c           = 'Cancelled';
+            wfh.Cancelled_Date__c   = System.now();
+            wfh.Cancelled_By__c     = currentUserId;
+            wfh.Cancelled_Reason__c = resolvedReason;
+
+            update wfh;
+
+            sendCancellationEmailToManager(
+                wfh, previousStatus, resolvedReason,
+                false, wfh.Start_Date__c, wfh.End_Date__c, 0,
+                wfh.Number_of_Days__c != null ? Integer.valueOf(wfh.Number_of_Days__c) : 0
+            );
+
+            response.put('success', true);
+            response.put('isRevoke', isRevoke);
+            response.put('isPartialRevoke', false);
+            response.put('message', isRevoke
+                ? 'Approved Work From Home request revoked successfully.'
+                : 'Work From Home request cancelled successfully.'
+            );
+        } catch (Exception e) {
+            throw new AuraHandledException(e.getMessage());
+        }
+        return response;
+    }
+
+    /* =====================================================
+       Helper: Notify Manager when employee cancels/revokes WFH
+    ====================================================== */
+    private static void sendCancellationEmailToManager(
+        Work_from_home_Request__c wfh,
+        String previousStatus,
+        String cancelReason,
+        Boolean isPartialRevoke,
+        Date actionStartDate,
+        Date actionEndDate,
+        Integer keptDays,
+        Integer affectedDays
+    ) {
+        try {
+            if (wfh.Manager__r == null || String.isBlank(wfh.Manager__r.Email)) {
+                return;
+            }
+
+            Boolean isRevoke = (previousStatus == 'Approved');
+            String actionVerb = isRevoke ? 'Revoked' : 'Cancelled';
+            String actionLower = isRevoke ? 'revoked' : 'cancelled';
+            String accentColor = isRevoke ? '#c2410c' : '#ba0517';
+            String badgeBg = isRevoke ? '#ffedd5' : '#ffe4e4';
+
+            Messaging.SingleEmailMessage mail = new Messaging.SingleEmailMessage();
+            mail.setToAddresses(new List<String>{ wfh.Manager__r.Email });
+            mail.setSubject('WFH Request ' + actionVerb + ' by ' + wfh.Employee__r.Name);
+
+            OrgWideEmailAddress owea = [SELECT Id FROM OrgWideEmailAddress WHERE IsAllowAllProfiles = true LIMIT 1];
+            mail.setOrgWideEmailAddressId(owea.Id);
+
+            String body = '<html><body style="font-family:Arial,sans-serif;">';
+            body += '<h2 style="color:' + accentColor + ';">Work From Home Request ' + actionVerb + '</h2>';
+            body += '<p>Dear ' + wfh.Manager__r.Name + ',</p>';
+            body += '<p><strong>' + wfh.Employee__r.Name + '</strong> has ' + actionLower + ' their Work From Home request '
+                  + '(Previous Status: <strong>' + previousStatus + '</strong>).</p>';
+
+            body += '<table border="1" cellpadding="10" cellspacing="0"'
+                  + ' style="border-collapse:collapse;width:100%;max-width:600px;">';
+            body += '<tr style="background:#f3f3f3;"><td><strong>Employee</strong></td><td>' + wfh.Employee__r.Name + '</td></tr>';
+            body += '<tr><td><strong>' + actionVerb + ' From</strong></td><td>' + actionStartDate.format() + '</td></tr>';
+            body += '<tr style="background:#f3f3f3;"><td><strong>' + actionVerb + ' To</strong></td><td>' + actionEndDate.format() + '</td></tr>';
+            body += '<tr><td><strong>Working Days ' + actionVerb + '</strong></td><td>' + affectedDays + '</td></tr>';
+            if (isPartialRevoke) {
+                body += '<tr style="background:#ecfdf5;"><td><strong>Completed WFH Kept Approved</strong></td><td>'
+                      + wfh.Start_Date__c.format() + ' to ' + wfh.End_Date__c.format() + ' (' + keptDays + ' working day(s))</td></tr>';
+            }
+            body += '<tr style="background:#f3f3f3;"><td><strong>Original WFH Reason</strong></td><td>' + wfh.Reason__c + '</td></tr>';
+            body += '<tr><td><strong>' + actionVerb + ' Reason</strong></td><td>'
+                  + (String.isNotBlank(cancelReason) ? cancelReason : 'Not provided') + '</td></tr>';
+            body += '<tr style="background:' + badgeBg + ';"><td><strong>Status</strong></td><td><span style="color:'
+                  + accentColor + ';font-weight:bold;">' + (isPartialRevoke ? 'Partially Revoked' : actionVerb) + '</span></td></tr>';
+            body += '</table>';
+
+            body += '<p style="color:#666;font-size:12px;margin-top:16px;">This record has been updated in ProHRM automatically.</p>';
+            body += '</body></html>';
+
+            mail.setHtmlBody(body);
+            Messaging.sendEmail(new List<Messaging.SingleEmailMessage>{ mail });
+        } catch (Exception e) {
+            System.debug('Error sending cancellation/revoke email to manager: ' + e.getMessage());
+        }
     }
 
 }

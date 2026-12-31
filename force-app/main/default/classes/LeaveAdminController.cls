@@ -98,45 +98,42 @@ private static Integer createBalancesForLeaveType(Id leaveTypeId) {
     
     System.debug('Creating balances for: ' + lt.Leave_Type_Name__c + ' with default allocation: ' + lt.Default_Allocation__c);
     
-    // Get all active users with Employee_Id
+    // Get all active users with Employee_Id (excluding Interns per Option A policy)
     List<User> users = [
-        SELECT Id, Name,Employee_IDs__c
-        FROM User 
-        WHERE IsActive = true 
+        SELECT Id, Name, Employee_IDs__c, Employee_Category__c, Employment_Type__c
+        FROM User
+        WHERE IsActive = true
         AND Employee_IDs__c != null
     ];
-    
-    System.debug('Found ' + users.size() + ' active users with Employee_Id');
-    
+
     String year = String.valueOf(Date.today().year());
+    Set<Id> existingEmpIds = new Set<Id>();
+    for (Employee_Leave_Balance__c eb : [
+        SELECT Employee__c
+        FROM Employee_Leave_Balance__c
+        WHERE Leave_Type__c = :leaveTypeId
+        AND Year__c = :year
+    ]) {
+        existingEmpIds.add(eb.Employee__c);
+    }
+
     List<Employee_Leave_Balance__c> balances = new List<Employee_Leave_Balance__c>();
-    
     for (User u : users) {
-        // Check if balance exists
-        Integer existing = [
-            SELECT COUNT() 
-            FROM Employee_Leave_Balance__c 
-            WHERE Employee__c = :u.Id 
-            AND Leave_Type__c = :leaveTypeId 
-            AND Year__c = :year
-        ];
-        
-        if (existing == 0) {
-            Employee_Leave_Balance__c newBalance = new Employee_Leave_Balance__c(
-                Employee__c = u.Id,
-                Leave_Type__c = leaveTypeId,
-                Year__c = year,
-                Total_Allocated__c = lt.Default_Allocation__c, // ← DEFAULT ALLOCATION FLOWS HERE
-                Used__c = 0,
-                Booked__c = 0,
-                Pending_Approval__c = 0,
-                Carried_Forward__c = 0,
-                Is_Active__c = true
-            );
-            balances.add(newBalance);
-            
-            System.debug('Creating balance for user ' + u.Name + ': ' + lt.Default_Allocation__c + ' days');
+        if (LeaveBalanceService.isInternUser(u) || existingEmpIds.contains(u.Id)) {
+            continue;
         }
+        balances.add(new Employee_Leave_Balance__c(
+            Employee__c = u.Id,
+            Leave_Type__c = leaveTypeId,
+            Year__c = year,
+            Total_Allocated__c = lt.Default_Allocation__c, // ← DEFAULT ALLOCATION FLOWS HERE
+            Used__c = 0,
+            Booked__c = 0,
+            Pending_Approval__c = 0,
+            Carried_Forward__c = 0,
+            Is_Active__c = true,
+            Is_Eligible__c = true
+        ));
     }
     
     if (!balances.isEmpty()) {
@@ -177,62 +174,91 @@ public static String syncAllBalances() {
         
         // Get all active users with Employee_Id
         List<User> users = [
-            SELECT Id, Name, Employee_IDs__c
-            FROM User 
-            WHERE IsActive = true 
+            SELECT Id, Name, Date_of_Joining__c, Gender__c, Marital_Status__c,
+                   Number_of_Children__c, Employment_Type__c, Employee_Category__c,
+                   Email, Employee_IDs__c
+            FROM User
+            WHERE IsActive = true
             AND Employee_IDs__c != null
             LIMIT 1000
         ];
-        
+
         if (users.isEmpty()) {
             return 'No active users with Employee_Id found. Please ensure users have Employee_Id populated.';
         }
-        
+
         String year = String.valueOf(Date.today().year());
-        
-        // Build a Set of existing balance keys for quick lookup
-        Set<String> existingKeys = new Set<String>();
-        List<Employee_Leave_Balance__c> existingBalances = [
-            SELECT Id, Employee__c, Leave_Type__c, Year__c
-            FROM Employee_Leave_Balance__c
-            WHERE Year__c = :year
-        ];
-        
-        for (Employee_Leave_Balance__c bal : existingBalances) {
-            String key = String.valueOf(bal.Employee__c) + '_' + String.valueOf(bal.Leave_Type__c) + '_' + bal.Year__c;
-            existingKeys.add(key);
-        }
-        
-        // Create missing balances
-        List<Employee_Leave_Balance__c> balancesToCreate = new List<Employee_Leave_Balance__c>();
-        
-        for (Leave_Type__c lt : leaveTypes) {
-            for (User u : users) {
-                String key = String.valueOf(u.Id) + '_' + String.valueOf(lt.Id) + '_' + year;
-                
-                if (!existingKeys.contains(key)) {
-                    balancesToCreate.add(new Employee_Leave_Balance__c(
-                        Employee__c = u.Id,
-                        Leave_Type__c = lt.Id,
-                        Year__c = year,
-                        Total_Allocated__c = lt.Default_Allocation__c != null ? lt.Default_Allocation__c : 0,
-                        Used__c = 0,
-                        Booked__c = 0,
-                        Pending_Approval__c = 0,
-                        Carried_Forward__c = 0,
-                        Is_Active__c = true
-                    ));
-                }
+        List<User> usersWithDoj = new List<User>();
+        List<User> legacyUsersWithoutDoj = new List<User>();
+        Integer skippedInterns = 0;
+
+        for (User u : users) {
+            if (LeaveBalanceService.isInternUser(u)) {
+                skippedInterns++;
+                continue;
+            }
+            if (u.Date_of_Joining__c != null) {
+                usersWithDoj.add(u);
+            } else {
+                legacyUsersWithoutDoj.add(u);
             }
         }
-        
-        if (!balancesToCreate.isEmpty()) {
-            insert balancesToCreate;
-            System.debug('Successfully created ' + balancesToCreate.size() + ' balance records');
-            return 'Success! Created ' + balancesToCreate.size() + ' balance records for ' + users.size() + ' users and ' + leaveTypes.size() + ' leave types.';
-        } else {
-            return 'All employee leave balances already exist. No new records needed.';
+
+        // Users with Date_of_Joining__c follow full LeaveBalanceService rules (EL carry forward, QCL/QSL proration, eligibility)
+        if (!usersWithDoj.isEmpty()) {
+            LeaveBalanceService.syncBalancesForEmployees(usersWithDoj, year);
         }
+        // Also deactivate any existing stray Intern rows cleanly
+        if (skippedInterns > 0) {
+            List<User> internUsers = new List<User>();
+            for (User u : users) {
+                if (LeaveBalanceService.isInternUser(u)) {
+                    internUsers.add(u);
+                }
+            }
+            LeaveBalanceService.syncBalancesForEmployees(internUsers, year);
+        }
+
+        // Fallback for any active non-Intern users missing Date_of_Joining__c
+        List<Employee_Leave_Balance__c> balancesToCreate = new List<Employee_Leave_Balance__c>();
+        if (!legacyUsersWithoutDoj.isEmpty()) {
+            Set<String> existingKeys = new Set<String>();
+            for (Employee_Leave_Balance__c bal : [
+                SELECT Employee__c, Leave_Type__c, Year__c
+                FROM Employee_Leave_Balance__c
+                WHERE Year__c = :year
+                AND Employee__c IN :legacyUsersWithoutDoj
+            ]) {
+                existingKeys.add(String.valueOf(bal.Employee__c) + '_' + String.valueOf(bal.Leave_Type__c) + '_' + bal.Year__c);
+            }
+
+            for (Leave_Type__c lt : leaveTypes) {
+                for (User u : legacyUsersWithoutDoj) {
+                    String key = String.valueOf(u.Id) + '_' + String.valueOf(lt.Id) + '_' + year;
+                    if (!existingKeys.contains(key)) {
+                        balancesToCreate.add(new Employee_Leave_Balance__c(
+                            Employee__c = u.Id,
+                            Leave_Type__c = lt.Id,
+                            Year__c = year,
+                            Total_Allocated__c = lt.Default_Allocation__c != null ? lt.Default_Allocation__c : 0,
+                            Used__c = 0,
+                            Booked__c = 0,
+                            Pending_Approval__c = 0,
+                            Carried_Forward__c = 0,
+                            Is_Active__c = true,
+                            Is_Eligible__c = true
+                        ));
+                    }
+                }
+            }
+            if (!balancesToCreate.isEmpty()) {
+                insert balancesToCreate;
+            }
+        }
+
+        return 'Success! Synced leave balances for ' + usersWithDoj.size() + ' eligible users'
+            + (balancesToCreate.isEmpty() ? '' : ' and created ' + balancesToCreate.size() + ' default balances')
+            + (skippedInterns > 0 ? ' (' + skippedInterns + ' intern(s) excluded).' : '.');
         
     } catch (DmlException e) {
         System.debug('DML Error in syncAllBalances: ' + e.getMessage());

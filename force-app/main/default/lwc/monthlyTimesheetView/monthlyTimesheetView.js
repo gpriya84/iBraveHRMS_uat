@@ -319,63 +319,249 @@ handleViewDetails(event) {
         const id = event.target.dataset.id;
         this.dispatchEvent(new CustomEvent('viewdetails', { detail: id }));
     }
-    // Export to Excel (CSV)
+    // Export to Excel (.xls XML/HTML format with styling)
     handleExportExcel() {
-        console.log('=== Starting Monthly Export ===');
+        console.log('=== Starting Enhanced Monthly Excel Export ===');
         this.isLoading = true;
 
         try {
             if (!this.monthlyWeeks || this.monthlyWeeks.length === 0) {
                 this.showToast('Warning', 'No entries found for this month', 'warning');
+                this.isLoading = false;
                 return;
             }
 
-            console.log('Exporting', this.monthlyWeeks.length, 'weeks');
-
-            // Generate CSV content
-            let csvContent = '\uFEFF'; // UTF-8 BOM
-
-            // Title
-            csvContent += `Monthly Timesheet - ${this.monthDisplay}\n`;
-            csvContent += '\n';
-
-            // Headers
-            csvContent += 'Week,Date Range,Regular Hours,Overtime Hours,Total Hours,Approval Status\n';
-
-            // Week data
-            this.monthlyWeeks.forEach(week => {
-                const weekLabel = String(week.weekLabel || '').replace(/,/g, ';');
-                const dateRange = String(week.weekDateRange || '').replace(/,/g, ' to ');
-                const regular = week.regularHours || 0;
-                const overtime = week.overtimeHours || 0;
-                const total = week.totalHours || 0;
-                const status = String(week.approvalStatus || 'Draft').replace(/,/g, ';');
-
-                csvContent += `${weekLabel},${dateRange},${regular},${overtime},${total},${status}\n`;
+            const exportDateTime = new Date().toLocaleString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: true
             });
 
-            // Summary section
-            csvContent += '\n';
-            csvContent += 'MONTH SUMMARY\n';
-            csvContent += `Total Regular Hours,${this.monthlyTotalRegular}\n`;
-            csvContent += `Total Overtime Hours,${this.monthlyTotalOvertime}\n`;
-            csvContent += `Total Hours,${this.monthlyTotalHours}\n`;
+            // Calculate Project breakdown across all entries in the month
+            const projectTotals = {};
+            let totalMonthHoursNum = 0;
 
-            // Metadata
-            csvContent += '\n';
-            csvContent += `Month,${this.monthDisplay}\n`;
-            csvContent += `Export Date,${new Date().toLocaleString()}\n`;
+            this.monthlyWeeks.forEach(week => {
+                if (week.entries && Array.isArray(week.entries)) {
+                    week.entries.forEach(entry => {
+                        const projName = entry.Project__r?.Name || entry.project || entry.Project_Name__c || 'General Tasks';
+                        const reg = parseFloat(entry.Regular_Hours__c || entry.hours || 0);
+                        const ot = parseFloat(entry.Overtime_Hours__c || entry.overtime || 0);
+                        const tot = parseFloat(entry.Total_Hours__c || (reg + ot));
 
-            console.log('CSV generated, size:', csvContent.length, 'characters');
+                        if (!projectTotals[projName]) {
+                            projectTotals[projName] = { regular: 0, overtime: 0, total: 0 };
+                        }
+                        projectTotals[projName].regular += reg;
+                        projectTotals[projName].overtime += ot;
+                        projectTotals[projName].total += tot;
+                        totalMonthHoursNum += tot;
+                    });
+                }
+            });
 
-            // Create filename
+            // Generate weekly table rows
+            let rowsHtml = '';
+            this.monthlyWeeks.forEach((week, index) => {
+                const bg = index % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+                const status = week.approvalStatus || 'Draft';
+                let statusBg = '#F1F5F9';
+                let statusColor = '#475569';
+
+                if (status === 'Approved') {
+                    statusBg = '#DCFCE7';
+                    statusColor = '#166534';
+                } else if (status === 'Submitted') {
+                    statusBg = '#DBEAFE';
+                    statusColor = '#1E40AF';
+                } else if (status === 'Rejected') {
+                    statusBg = '#FEE2E2';
+                    statusColor = '#991B1B';
+                }
+
+                rowsHtml += `
+                    <tr style="height: 26px;">
+                        <td style="background-color: ${bg}; border: 1px solid #CBD5E1; padding: 6px; text-align: center; font-weight: bold; color: #1E293B;">
+                            ${week.weekLabel || 'Week ' + week.weekNumber}
+                        </td>
+                        <td style="background-color: ${bg}; border: 1px solid #CBD5E1; padding: 6px; text-align: center; color: #334155;">
+                            ${week.weekDateRange || '-'}
+                        </td>
+                        <td style="background-color: ${bg}; border: 1px solid #CBD5E1; padding: 6px; text-align: right; color: #1E293B; mso-number-format: '0\\.00';">
+                            ${(week.regularHours || 0).toFixed(2)}
+                        </td>
+                        <td style="background-color: ${bg}; border: 1px solid #CBD5E1; padding: 6px; text-align: right; color: #D97706; mso-number-format: '0\\.00';">
+                            ${(week.overtimeHours || 0).toFixed(2)}
+                        </td>
+                        <td style="background-color: ${bg}; border: 1px solid #CBD5E1; padding: 6px; text-align: right; font-weight: bold; color: #0176D3; mso-number-format: '0\\.00';">
+                            ${(week.totalHours || 0).toFixed(2)}
+                        </td>
+                        <td style="background-color: ${bg}; border: 1px solid #CBD5E1; padding: 6px; text-align: center;">
+                            <span style="background-color: ${statusBg}; color: ${statusColor}; font-weight: bold; padding: 3px 8px; border-radius: 4px; font-size: 9pt;">
+                                ${status}
+                            </span>
+                        </td>
+                    </tr>
+                `;
+            });
+
+            // Generate Project breakdown rows
+            let projectRowsHtml = '';
+            const projectKeys = Object.keys(projectTotals);
+            if (projectKeys.length > 0) {
+                projectKeys.forEach((pName, pIndex) => {
+                    const pBg = pIndex % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+                    const p = projectTotals[pName];
+                    const pct = totalMonthHoursNum > 0 ? ((p.total / totalMonthHoursNum) * 100).toFixed(1) : '0.0';
+                    projectRowsHtml += `
+                        <tr style="height: 24px;">
+                            <td colspan="2" style="background-color: ${pBg}; border: 1px solid #CBD5E1; padding: 6px; font-weight: 500; color: #1E293B;">
+                                ${pName}
+                            </td>
+                            <td style="background-color: ${pBg}; border: 1px solid #CBD5E1; padding: 6px; text-align: right; color: #1E293B; mso-number-format: '0\\.00';">
+                                ${p.regular.toFixed(2)}
+                            </td>
+                            <td style="background-color: ${pBg}; border: 1px solid #CBD5E1; padding: 6px; text-align: right; color: #D97706; mso-number-format: '0\\.00';">
+                                ${p.overtime.toFixed(2)}
+                            </td>
+                            <td style="background-color: ${pBg}; border: 1px solid #CBD5E1; padding: 6px; text-align: right; font-weight: bold; color: #0176D3; mso-number-format: '0\\.00';">
+                                ${p.total.toFixed(2)}
+                            </td>
+                            <td style="background-color: ${pBg}; border: 1px solid #CBD5E1; padding: 6px; text-align: center; font-weight: bold; color: #475569;">
+                                ${pct}%
+                            </td>
+                        </tr>
+                    `;
+                });
+            } else {
+                projectRowsHtml = `
+                    <tr style="height: 24px;">
+                        <td colspan="6" style="background-color: #FFFFFF; border: 1px solid #CBD5E1; padding: 6px; text-align: center; color: #64748B;">
+                            No project breakdown available
+                        </td>
+                    </tr>
+                `;
+            }
+
+            const excelTemplate = `
+            <html xmlns:o="urn:schemas-microsoft-com:office:office"
+                  xmlns:x="urn:schemas-microsoft-com:office:excel"
+                  xmlns="http://www.w3.org/TR/REC-html40">
+            <head>
+                <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+                <!--[if gte mso 9]>
+                <xml>
+                    <x:ExcelWorkbook>
+                        <x:ExcelWorksheets>
+                            <x:ExcelWorksheet>
+                                <x:Name>Monthly Timesheet</x:Name>
+                                <x:WorksheetOptions>
+                                    <x:DisplayGridlines/>
+                                </x:WorksheetOptions>
+                            </x:ExcelWorksheet>
+                        </x:ExcelWorksheets>
+                    </x:ExcelWorkbook>
+                </xml>
+                <![endif]-->
+                <style>
+                    body { font-family: 'Segoe UI', Calibri, Arial, sans-serif; font-size: 10pt; color: #1E293B; }
+                    table { border-collapse: collapse; }
+                </style>
+            </head>
+            <body>
+                <table>
+                    <col width="130">
+                    <col width="220">
+                    <col width="130">
+                    <col width="130">
+                    <col width="130">
+                    <col width="140">
+                    
+                    <!-- Corporate Header Banner -->
+                    <tr style="height: 38px;">
+                        <td colspan="6" style="background-color: #014486; color: #FFFFFF; font-size: 15pt; font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #014486;">
+                            QUADROBAY TECHNOLOGIES - MONTHLY TIMESHEET REPORT
+                        </td>
+                    </tr>
+                    <tr style="height: 24px;">
+                        <td colspan="6" style="background-color: #0176D3; color: #FFFFFF; font-size: 11pt; font-weight: 600; text-align: center; vertical-align: middle; border: 1px solid #0176D3;">
+                            Monthly Summary: ${this.monthDisplay}
+                        </td>
+                    </tr>
+                    
+                    <!-- Blank separator -->
+                    <tr style="height: 12px;"><td colspan="6"></td></tr>
+
+                    <!-- Metadata Section Card -->
+                    <tr style="height: 24px;">
+                        <td style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Total Regular:</td>
+                        <td style="background-color: #FFFFFF; font-weight: bold; color: #0F172A; border: 1px solid #CBD5E1; padding: 6px; text-align: right; mso-number-format: '0\\.00';">${parseFloat(this.monthlyTotalRegular).toFixed(2)} hrs</td>
+                        <td style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Total Overtime:</td>
+                        <td style="background-color: #FFFFFF; font-weight: bold; color: #D97706; border: 1px solid #CBD5E1; padding: 6px; text-align: right; mso-number-format: '0\\.00';">${parseFloat(this.monthlyTotalOvertime).toFixed(2)} hrs</td>
+                        <td style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Grand Total:</td>
+                        <td style="background-color: #EFF6FF; font-weight: bold; color: #0176D3; font-size: 11pt; border: 1px solid #CBD5E1; padding: 6px; text-align: right; mso-number-format: '0\\.00';">${parseFloat(this.monthlyTotalHours).toFixed(2)} hrs</td>
+                    </tr>
+                    <tr style="height: 24px;">
+                        <td style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Export Date:</td>
+                        <td colspan="5" style="background-color: #FFFFFF; color: #64748B; border: 1px solid #CBD5E1; padding: 6px;">${exportDateTime}</td>
+                    </tr>
+
+                    <!-- Blank separator -->
+                    <tr style="height: 16px;"><td colspan="6"></td></tr>
+
+                    <!-- Main Data Table Headers -->
+                    <tr style="height: 30px;">
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: center; width: 130px;">Week</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: center; width: 220px;">Date Range</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: right; width: 130px;">Regular (h)</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: right; width: 130px;">Overtime (h)</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: right; width: 130px;">Total Hours</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: center; width: 140px;">Approval Status</th>
+                    </tr>
+
+                    <!-- Data Rows -->
+                    ${rowsHtml}
+
+                    <!-- Total Summary Row -->
+                    <tr style="height: 30px; font-weight: bold;">
+                        <td colspan="2" style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 10pt; text-align: right; color: #0F172A; text-transform: uppercase;">
+                            MONTH TOTALS:
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 10pt; text-align: right; color: #0F172A; mso-number-format: '0\\.00';">
+                            ${parseFloat(this.monthlyTotalRegular).toFixed(2)}
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 10pt; text-align: right; color: #D97706; mso-number-format: '0\\.00';">
+                            ${parseFloat(this.monthlyTotalOvertime).toFixed(2)}
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 11pt; text-align: right; color: #0176D3; mso-number-format: '0\\.00';">
+                            ${parseFloat(this.monthlyTotalHours).toFixed(2)}
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; text-align: center; color: #64748B;">-</td>
+                    </tr>
+
+                    <!-- Blank separator -->
+                    <tr style="height: 20px;"><td colspan="6"></td></tr>
+
+                    <!-- Project-Wise Breakdown Header -->
+                    <tr style="height: 26px;">
+                        <th colspan="2" style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: left;">Monthly Project Breakdown</th>
+                        <th style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: right;">Regular (h)</th>
+                        <th style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: right;">Overtime (h)</th>
+                        <th style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: right;">Total Hours</th>
+                        <th style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: center;">% Allocation</th>
+                    </tr>
+                    ${projectRowsHtml}
+                </table>
+            </body>
+            </html>`;
+
             const monthName = this.currentDate.toLocaleDateString('en-US', { month: 'long' });
-            const filename = `Timesheet_${monthName}_${this.currentYear}.csv`;
+            const filename = `Timesheet_${monthName}_${this.currentYear}.xls`;
+            const dataUri = 'data:application/vnd.ms-excel;charset=utf-8,' + encodeURIComponent(excelTemplate);
 
-            // Use data URI (LWS compatible)
-            const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent);
-
-            // Create and trigger download
             const link = document.createElement('a');
             link.setAttribute('href', dataUri);
             link.setAttribute('download', filename);
@@ -385,11 +571,11 @@ handleViewDetails(event) {
             link.click();
             document.body.removeChild(link);
 
-            console.log('=== Export Completed Successfully ===');
-            this.showToast('Success', 'Monthly timesheet exported successfully', 'success');
+            console.log('=== Monthly Enhanced Excel Export Completed Successfully ===');
+            this.showToast('Success', 'Monthly timesheet Excel report downloaded successfully', 'success');
 
         } catch (error) {
-            console.error('=== Export Failed ===');
+            console.error('=== Monthly Export Failed ===');
             console.error('Error:', error);
             this.showToast('Error', 'Failed to export: ' + error.message, 'error');
         } finally {

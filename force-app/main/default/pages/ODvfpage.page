@@ -387,8 +387,8 @@
                 </div>
             </apex:outputPanel>
 
-            <!-- Action form — only shown when Pending -->
-            <apex:outputPanel rendered="{!odStatus == 'Pending'}">
+            <!-- Action form — only shown when Pending AND authorized approver -->
+            <apex:outputPanel rendered="{!odStatus == 'Pending' && isAuthorizedApprover}">
                 <div class="divider"></div>
 
                 <div class="form-group">

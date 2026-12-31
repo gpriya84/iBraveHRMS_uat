@@ -1,0 +1,386 @@
+<template>
+    <div class="audit-container slds-p-around_medium">
+        <!-- Header Bar -->
+        <div class="audit-header slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-spread slds-m-bottom_medium">
+            <div class="slds-col slds-size_1-of-1 slds-large-size_6-of-12">
+                <div class="slds-grid slds-grid_vertical-align-center">
+                    <lightning-icon icon-name="standard:record_lookup" size="medium" class="slds-m-right_small"></lightning-icon>
+                    <div>
+                        <h1 class="audit-title">{headerTitle}</h1>
+                        <p class="audit-subtitle">{headerSubtitle}</p>
+                    </div>
+                </div>
+            </div>
+            <div class="slds-col slds-no-flex slds-m-top_small slds-large-m-top_none">
+                <lightning-button
+                    label="Tracked Objects &amp; Setup"
+                    icon-name="utility:settings"
+                    variant="neutral"
+                    onclick={handleOpenConfigModal}
+                    class="slds-m-right_x-small">
+                </lightning-button>
+                <lightning-button
+                    label="Export CSV"
+                    icon-name="utility:download"
+                    variant="neutral"
+                    onclick={handleExportCsv}
+                    disabled={isEmptyLogs}
+                    class="slds-m-right_x-small">
+                </lightning-button>
+                <lightning-button
+                    label="Refresh"
+                    icon-name="utility:refresh"
+                    variant="brand"
+                    onclick={handleRefresh}
+                    disabled={isLoading}>
+                </lightning-button>
+            </div>
+        </div>
+
+        <!-- KPI Summary Strip -->
+        <div class="slds-grid slds-wrap slds-gutters_small slds-m-bottom_medium">
+            <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                <div class="kpi-card kpi-total">
+                    <span class="kpi-label">Total Audit Entries</span>
+                    <div class="kpi-value">{totalCount}</div>
+                    <span class="kpi-sub">Across {distinctObjects} tracked object(s)</span>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                <div class="kpi-card kpi-update">
+                    <span class="kpi-label">Field Updates</span>
+                    <div class="kpi-value">{updateCount}</div>
+                    <span class="kpi-sub">Old vs New value changes</span>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                <div class="kpi-card kpi-insert">
+                    <span class="kpi-label">Creates &amp; Restores</span>
+                    <div class="kpi-value">{insertAndUndeleteCount}</div>
+                    <span class="kpi-sub">{insertCount} Insert / {undeleteCount} Undelete</span>
+                </div>
+            </div>
+            <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                <div class="kpi-card kpi-delete">
+                    <span class="kpi-label">Record Deletions</span>
+                    <div class="kpi-value">{deleteCount}</div>
+                    <span class="kpi-sub">Permanent snapshots kept</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Filter Panel -->
+        <div class="filter-panel slds-p-around_medium slds-m-bottom_medium">
+            <div class="slds-grid slds-wrap slds-gutters_small slds-grid_vertical-align-end">
+                <template if:false={isRecordScoped}>
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12">
+                        <lightning-combobox
+                            label="Object"
+                            value={selectedObject}
+                            options={objectFilterOptions}
+                            onchange={handleObjectChange}>
+                        </lightning-combobox>
+                    </div>
+                </template>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12">
+                    <lightning-combobox
+                        label="Field"
+                        value={selectedField}
+                        options={fieldFilterOptions}
+                        onchange={handleFieldChange}
+                        disabled={isFieldFilterDisabled}>
+                    </lightning-combobox>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_2-of-12">
+                    <lightning-combobox
+                        label="Action"
+                        value={selectedAction}
+                        options={actionOptions}
+                        onchange={handleActionChange}>
+                    </lightning-combobox>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_2-of-12">
+                    <lightning-combobox
+                        label="Changed By (Who)"
+                        value={selectedUser}
+                        options={userFilterOptions}
+                        onchange={handleUserChange}>
+                    </lightning-combobox>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_2-of-12">
+                    <lightning-input
+                        type="search"
+                        label="Search"
+                        placeholder="Record, Field, User..."
+                        value={searchTerm}
+                        onchange={handleSearchChange}>
+                    </lightning-input>
+                </div>
+            </div>
+
+            <div class="slds-grid slds-wrap slds-gutters_small slds-grid_vertical-align-end slds-m-top_small">
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_2-of-12">
+                    <lightning-input
+                        type="date"
+                        label="From Date"
+                        value={fromDate}
+                        onchange={handleFromDateChange}>
+                    </lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-medium-size_2-of-12">
+                    <lightning-input
+                        type="date"
+                        label="To Date"
+                        value={toDate}
+                        onchange={handleToDateChange}>
+                    </lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_8-of-12 slds-grid slds-wrap slds-grid_vertical-align-center date-presets-row">
+                    <span class="slds-text-body_small slds-text-color_weak slds-m-right_x-small">Quick Range:</span>
+                    <lightning-button label="Today" size="small" variant="neutral" onclick={handlePresetToday} class="slds-m-right_xx-small"></lightning-button>
+                    <lightning-button label="Last 7 Days" size="small" variant="neutral" onclick={handlePreset7Days} class="slds-m-right_xx-small"></lightning-button>
+                    <lightning-button label="Last 30 Days" size="small" variant="neutral" onclick={handlePreset30Days} class="slds-m-right_xx-small"></lightning-button>
+                    <lightning-button label="All Time" size="small" variant="neutral" onclick={handlePresetAllTime} class="slds-m-right_small"></lightning-button>
+                    <lightning-button label="Clear Filters" size="small" variant="base" icon-name="utility:clear" onclick={handleClearFilters}></lightning-button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Audit Log Table Card -->
+        <div class="table-card">
+            <template if:true={isLoading}>
+                <div class="slds-p-around_large slds-text-align_center">
+                    <lightning-spinner alternative-text="Loading audit logs..." size="medium"></lightning-spinner>
+                </div>
+            </template>
+
+            <template if:false={isLoading}>
+                <template if:true={hasLogs}>
+                    <div class="slds-table_responsive">
+                        <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_striped audit-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">When (Date &amp; Time)</th>
+                                    <th scope="col">Who (Changed By)</th>
+                                    <th scope="col">Object</th>
+                                    <th scope="col">Record</th>
+                                    <th scope="col">Action</th>
+                                    <th scope="col">Field Changed</th>
+                                    <th scope="col">Old Value</th>
+                                    <th scope="col">New Value</th>
+                                    <th scope="col" class="slds-text-align_center">Diff</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={logs} for:item="row">
+                                    <tr key={row.Id}>
+                                        <td class="nowrap-cell">{row.formattedDate}</td>
+                                        <td>
+                                            <span class="user-pill">{row.changedByName}</span>
+                                        </td>
+                                        <td>
+                                            <span class="obj-badge" title={row.Object_API_Name__c}>{row.Object_Label__c}</span>
+                                        </td>
+                                        <td>
+                                            <a href="javascript:void(0);" data-id={row.Record_Id__c} data-obj={row.Object_API_Name__c} onclick={handleNavigateRecord} class="record-link">
+                                                {row.Record_Name__c}
+                                            </a>
+                                        </td>
+                                        <td>
+                                            <span class={row.actionBadgeClass}>{row.Action_Type__c}</span>
+                                        </td>
+                                        <td>
+                                            <div class="font-bold">{row.Field_Label__c}</div>
+                                            <div class="field-api-sub">{row.Field_API_Name__c}</div>
+                                        </td>
+                                        <td class="val-cell val-old" title={row.Old_Value__c}>{row.oldPreview}</td>
+                                        <td class="val-cell val-new" title={row.New_Value__c}>{row.newPreview}</td>
+                                        <td class="slds-text-align_center">
+                                            <lightning-button-icon
+                                                icon-name="utility:preview"
+                                                variant="border-filled"
+                                                size="small"
+                                                title="View Full Diff &amp; Transaction Changes"
+                                                data-id={row.Id}
+                                                onclick={handleOpenDiffModal}>
+                                            </lightning-button-icon>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Pagination Bar -->
+                    <div class="pagination-bar slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-spread slds-p-around_small">
+                        <div class="slds-text-body_small slds-text-color_weak">
+                            Showing {pageStart}–{pageEnd} of {totalCount} entries (Page {pageNumber} of {totalPages})
+                        </div>
+                        <div class="slds-grid slds-grid_vertical-align-center">
+                            <lightning-combobox
+                                label="Rows"
+                                variant="label-hidden"
+                                value={pageSizeStr}
+                                options={pageSizeOptions}
+                                onchange={handlePageSizeChange}
+                                class="page-size-box slds-m-right_small">
+                            </lightning-combobox>
+                            <lightning-button-group>
+                                <lightning-button label="Previous" icon-name="utility:chevronleft" onclick={handlePrevPage} disabled={isFirstPage}></lightning-button>
+                                <lightning-button label="Next" icon-name="utility:chevronright" icon-position="right" onclick={handleNextPage} disabled={isLastPage}></lightning-button>
+                            </lightning-button-group>
+                        </div>
+                    </div>
+                </template>
+
+                <template if:false={hasLogs}>
+                    <div class="slds-p-around_xx-large slds-text-align_center">
+                        <lightning-icon icon-name="utility:search" size="large" class="slds-m-bottom_small"></lightning-icon>
+                        <h3 class="slds-text-heading_small">No Audit Log Entries Found</h3>
+                        <p class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small">
+                            Try widening your Date Range or clearing filters. Any tracked Insert, Update, Delete, or Undelete will appear here permanently.
+                        </p>
+                    </div>
+                </template>
+            </template>
+        </div>
+
+        <!-- Diff & Transaction Siblings Modal -->
+        <template if:true={showDiffModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_medium">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header modal-dark-header">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseDiffModal}>
+                            <lightning-icon icon-name="utility:close" size="small" variant="inverse"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium">Audit Change Details — {selectedLog.Name}</h2>
+                        <p class="slds-text-body_small">{selectedLog.Object_Label__c} &bull; {selectedLog.Record_Name__c} &bull; {selectedLog.formattedDate}</p>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium" style="max-height: 70vh; overflow-y: auto;">
+                        <div class="slds-grid slds-wrap slds-gutters_small slds-m-bottom_medium">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12">
+                                <div class="diff-box diff-old">
+                                    <div class="diff-box-title">OLD VALUE ({selectedLog.Field_Label__c})</div>
+                                    <pre class="diff-pre">{selectedLog.oldFullDisplay}</pre>
+                                </div>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12">
+                                <div class="diff-box diff-new">
+                                    <div class="diff-box-title">NEW VALUE ({selectedLog.Field_Label__c})</div>
+                                    <pre class="diff-pre">{selectedLog.newFullDisplay}</pre>
+                                </div>
+                            </div>
+                        </div>
+
+                        <template if:true={hasSiblingLogs}>
+                            <h3 class="slds-text-heading_small slds-m-bottom_x-small">All Fields Changed in Same Save (Tx: {selectedLog.Transaction_Id__c})</h3>
+                            <table class="slds-table slds-table_bordered slds-table_compact">
+                                <thead>
+                                    <tr>
+                                        <th>Field</th>
+                                        <th>Old Value</th>
+                                        <th>New Value</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={siblingLogs} for:item="sib">
+                                        <tr key={sib.Id}>
+                                            <td><strong>{sib.Field_Label__c}</strong></td>
+                                            <td>{sib.Old_Value__c}</td>
+                                            <td>{sib.New_Value__c}</td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </template>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Open Record" variant="neutral" onclick={handleOpenSelectedRecord} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Close" variant="brand" onclick={handleCloseDiffModal}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+        <!-- Tracked Objects & Org Explorer Modal -->
+        <template if:true={showConfigModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_large">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header modal-dark-header">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseConfigModal}>
+                            <lightning-icon icon-name="utility:close" size="small" variant="inverse"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium">Tracked Objects &amp; Org Object Explorer</h2>
+                        <p class="slds-text-body_small">
+                            Only objects enabled in Custom Metadata (<code>Audit_Tracked_Object__mdt</code>) with a 1-line trigger hook record changes. Add new objects declaratively in Setup anytime.
+                        </p>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium" style="max-height: 72vh; overflow-y: auto;">
+                        <div class="slds-grid slds-wrap slds-gutters_small slds-m-bottom_small slds-grid_vertical-align-end">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12">
+                                <lightning-input
+                                    type="search"
+                                    label="Filter Org Objects"
+                                    placeholder="Search by object label or API name..."
+                                    value={configSearchTerm}
+                                    onchange={handleConfigSearchChange}>
+                                </lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12">
+                                <lightning-input
+                                    type="checkbox"
+                                    label="Show Active Tracked Objects Only"
+                                    checked={showTrackedOnly}
+                                    onchange={handleShowTrackedOnlyChange}>
+                                </lightning-input>
+                            </div>
+                        </div>
+
+                        <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_compact">
+                            <thead>
+                                <tr>
+                                    <th>Object Label</th>
+                                    <th>API Name</th>
+                                    <th>Status</th>
+                                    <th>Tracking Mode</th>
+                                    <th>Trigger Hook Snippet (For New Objects)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={filteredOrgObjects} for:item="obj">
+                                    <tr key={obj.apiName}>
+                                        <td><strong>{obj.label}</strong></td>
+                                        <td><code>{obj.apiName}</code></td>
+                                        <td>
+                                            <template if:true={obj.isActive}>
+                                                <span class="badge-act-insert">Active</span>
+                                            </template>
+                                            <template if:false={obj.isActive}>
+                                                <span class="badge-inactive">Not Tracked</span>
+                                            </template>
+                                        </td>
+                                        <td>{obj.trackingMode}</td>
+                                        <td>
+                                            <lightning-button
+                                                label="Copy 1-Line Trigger"
+                                                size="small"
+                                                variant="neutral"
+                                                data-api={obj.apiName}
+                                                onclick={handleCopyTriggerSnippet}>
+                                            </lightning-button>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Close" variant="brand" onclick={handleCloseConfigModal}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+    </div>
+</template>

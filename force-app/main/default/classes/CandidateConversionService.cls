@@ -31,7 +31,8 @@ public with sharing class CandidateConversionService {
             Communication_Address__Street__s, Communication_Address__City__s, Communication_Address__StateCode__s,
             Communication_Address__PostalCode__s, Communication_Address__CountryCode__s,
             Permanent_Address__Street__s, Permanent_Address__City__s, Permanent_Address__StateCode__s,
-            Permanent_Address__PostalCode__s, Permanent_Address__CountryCode__s,Place_of_Posting_Base_Location__c
+            Permanent_Address__PostalCode__s, Permanent_Address__CountryCode__s,Place_of_Posting_Base_Location__c,
+            Internship_Start_Date__c, Internship_End_Date__c
              FROM Candidate__c WHERE Id = :input.candidateId LIMIT 1];
 
         if (candidate == null) {
@@ -64,6 +65,8 @@ public with sharing class CandidateConversionService {
         con.Campus_Name__c = candidate.Campus_Name__c;
         con.Consultancy_Name__c = candidate.Consultancy_Name__c;
         con.Expected_Joining_Date__c = candidate.Joining_Date__c;
+        con.Internship_Start_Date__c = candidate.Internship_Start_Date__c;
+        con.Internship_End_Date__c = candidate.Internship_End_Date__c;
         con.User_Designation__c = candidate.Designations__c;
         con.Driving_License_Number__c = candidate.Driving_License_Number__c;
         con.Emergency_Contact_Name__c = candidate.Emergency_Contact_Name__c;

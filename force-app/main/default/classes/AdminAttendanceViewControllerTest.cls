@@ -742,7 +742,8 @@ private class AdminAttendanceViewControllerTest {
         
         Employee_Attendance__c blankLocationRecord = new Employee_Attendance__c(
             Employee_Name__c = testUser.Id,
-            Date__c = Date.today().addDays(-20),
+            Date__c = Date.today().addDays(-1),
+            Check_In_Time__c = DateTime.now().addDays(-1),
             Check_In_Location_Name__c = null,
             Work_Location__c = null,
             Branch__c = testBranch.Id
@@ -750,7 +751,11 @@ private class AdminAttendanceViewControllerTest {
         insert blankLocationRecord;
         
         Test.startTest();
-        Map<String, Object> result = AdminAttendanceViewController.getAdminAttendanceRecords(new Map<String, Object>());
+        Map<String, Object> result = AdminAttendanceViewController.getAdminAttendanceRecords(new Map<String, Object>{
+            'employeeId' => '1001',
+            'startDate' => Date.today().addDays(-2).format(),
+            'endDate' => Date.today().format()
+        });
         System.assertEquals(true, result.get('success'), 'Should handle blank location');
         
         List<Object> records = (List<Object>) result.get('records');
@@ -763,6 +768,33 @@ private class AdminAttendanceViewControllerTest {
             }
         }
         System.assert(foundOfficeDefault, 'Should default to Office location');
+        Test.stopTest();
+    }
+
+    @isTest 
+    static void testLegacyMethods() {
+        Test.startTest();
+        String query = AdminAttendanceViewController.buildAttendanceQuery(
+            '1001', 'Test User', 'Sales', Date.today().addDays(-7), Date.today(), 'Date__c', 'DESC', 20, 0
+        );
+        System.assertNotEquals(null, query);
+        
+        Integer count = AdminAttendanceViewController.getTotalRecordCount(
+            '1001', 'Test User', 'Sales', Date.today().addDays(-7), Date.today()
+        );
+        System.assertNotEquals(null, count);
+        
+        List<Employee_Attendance__c> atts = [
+            SELECT Id, Name, Employee_Name__c, Employee_Name__r.Name, Employee_Name__r.Email, 
+                   Employee_Name__r.Employee_IDs__c, Employee_Name__r.Department, Employee_Name__r.Manager.Name, 
+                   Date__c, Check_In_Time__c, Check_Out_Time__c, Hours_Worked__c, Work_Location__c, 
+                   Check_In_Location_Name__c, Check_Out_Location_Name__c, WFH_Reason__c, WFH_Approval_Status__c, 
+                   Status__c, CreatedDate, LastModifiedDate 
+            FROM Employee_Attendance__c 
+            LIMIT 2
+        ];
+        List<Map<String, Object>> formatted = AdminAttendanceViewController.formatAttendanceRecords(atts);
+        System.assertNotEquals(null, formatted);
         Test.stopTest();
     }
     
@@ -823,6 +855,43 @@ private class AdminAttendanceViewControllerTest {
         System.assertEquals(5, ((List<Object>) page1.get('records')).size(), 'Page 1 should have 5 records');
         System.assertEquals(5, ((List<Object>) page2.get('records')).size(), 'Page 2 should have 5 records');
         System.assert((Integer) page1.get('totalPages') > 1, 'Should have multiple pages');
+        Test.stopTest();
+    }
+
+    @isTest
+    static void testWFHRequest_WithReason() {
+        User testUser = [SELECT Id FROM User WHERE Employee_IDs__c = '1001' AND IsActive = true LIMIT 1];
+        
+        Work_from_home_Request__c wfhReq = new Work_from_home_Request__c(
+            Employee__c = testUser.Id,
+            Start_Date__c = Date.today().addDays(-2),
+            End_Date__c = Date.today(),
+            Status__c = 'Approved',
+            Reason__c = 'Medical Appointment'
+        );
+        if (Schema.sObjectType.Work_from_home_Request__c.fields.getMap().containsKey('Request_Type__c')) {
+            wfhReq.put('Request_Type__c', 'WFH');
+        }
+        insert wfhReq;
+        
+        Test.startTest();
+        Map<String, Object> result = AdminAttendanceViewController.getAdminAttendanceRecords(new Map<String, Object>{
+            'employeeId' => '1001',
+            'startDate' => Date.today().addDays(-2).format(),
+            'endDate' => Date.today().format(),
+            'sortField' => 'wfhReason',
+            'sortDirection' => 'ASC'
+        });
+        System.assertNotEquals(null, result, 'Result should not be null');
+        System.assertEquals(true, result.get('success'), 'Should succeed');
+        
+        String csv = AdminAttendanceViewController.exportAttendanceToCSV(new Map<String, Object>{
+            'employeeId' => '1001',
+            'startDate' => Date.today().addDays(-2).format(),
+            'endDate' => Date.today().format()
+        });
+        System.assertNotEquals(null, csv, 'CSV should not be null');
+        System.assert(!csv.contains('WFH Reason'), 'CSV should not contain WFH Reason column');
         Test.stopTest();
     }
 }

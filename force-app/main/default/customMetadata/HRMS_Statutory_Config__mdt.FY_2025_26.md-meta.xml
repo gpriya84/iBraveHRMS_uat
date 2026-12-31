@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomMetadata xmlns="http://soap.sforce.com/2006/04/metadata" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+    <label>FY 2025-26</label>
+    <protected>false</protected>
+    <values>
+        <field>Financial_Year__c</field>
+        <value xsi:type="xsd:string">2025-26</value>
+    </values>
+    <values>
+        <field>Effective_From_Date__c</field>
+        <value xsi:type="xsd:date">2025-04-01</value>
+    </values>
+    <values>
+        <field>Is_Active__c</field>
+        <value xsi:type="xsd:boolean">false</value>
+    </values>
+    <values>
+        <field>PF_Wage_Ceiling__c</field>
+        <value xsi:type="xsd:double">15000</value>
+    </values>
+    <values>
+        <field>PF_Employee_Rate__c</field>
+        <value xsi:type="xsd:double">12</value>
+    </values>
+    <values>
+        <field>PF_Employer_EPF_Rate__c</field>
+        <value xsi:type="xsd:double">3.67</value>
+    </values>
+    <values>
+        <field>PF_Employer_EPS_Rate__c</field>
+        <value xsi:type="xsd:double">8.33</value>
+    </values>
+    <values>
+        <field>PF_Admin_Rate__c</field>
+        <value xsi:type="xsd:double">0.5</value>
+    </values>
+    <values>
+        <field>PF_DLI_Rate__c</field>
+        <value xsi:type="xsd:double">0.5</value>
+    </values>
+    <values>
+        <field>PF_Min_Admin_Monthly__c</field>
+        <value xsi:type="xsd:double">75</value>
+    </values>
+    <values>
+        <field>PF_Min_DLI_Monthly__c</field>
+        <value xsi:type="xsd:double">25</value>
+    </values>
+    <values>
+        <field>PF_Uncapped_Option__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+    <values>
+        <field>ESIC_Wage_Ceiling__c</field>
+        <value xsi:type="xsd:double">21000</value>
+    </values>
+    <values>
+        <field>ESIC_Disability_Ceiling__c</field>
+        <value xsi:type="xsd:double">25000</value>
+    </values>
+    <values>
+        <field>ESIC_Employee_Rate__c</field>
+        <value xsi:type="xsd:double">0.75</value>
+    </values>
+    <values>
+        <field>ESIC_Employer_Rate__c</field>
+        <value xsi:type="xsd:double">3.25</value>
+    </values>
+    <values>
+        <field>ESIC_Contribution_Period_1_Start__c</field>
+        <value xsi:type="xsd:double">4</value>
+    </values>
+    <values>
+        <field>ESIC_Contribution_Period_2_Start__c</field>
+        <value xsi:type="xsd:double">10</value>
+    </values>
+    <values>
+        <field>Labour_Code_Basic_Min_Pct__c</field>
+        <value xsi:type="xsd:double">50</value>
+    </values>
+    <values>
+        <field>Labour_Code_Effective__c</field>
+        <value xsi:type="xsd:boolean">true</value>
+    </values>
+</CustomMetadata>

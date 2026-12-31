@@ -4,6 +4,8 @@ import createTimesheetEntry from '@salesforce/apex/TimesheetController.createTim
 import updateTimesheetEntry from '@salesforce/apex/TimesheetController.updateTimesheetEntry';
 import getStatusPicklistValues from '@salesforce/apex/TimesheetController.getStatusPicklistValues';
 import createMultipleTimesheetEntries from '@salesforce/apex/TimesheetController.createMultipleTimesheetEntries';
+import getRestrictedDatesForWeek from '@salesforce/apex/TimesheetController.getRestrictedDatesForWeek';
+import checkDate from '@salesforce/apex/TimesheetController.checkDate';
 
 // import { ShowToastEvent } from 'lightning/platformShowToastEvent';
 import LightningAlert from 'lightning/alert';
@@ -37,6 +39,15 @@ export default class TimesheetEntryModal extends LightningElement {
 
     // multi-row
     @track rows = []; rowIdCounter = 0;
+
+    // restricted dates
+    @track restrictedHolidays = [];
+    @track restrictedLeaves = [];
+    @track halfDayLeaveInfo = {};
+    @track loadedWeeks = new Set();
+    @track messageWH = '';
+    @track messageLeave = '';
+    @track warningMessage = '';
 
     /* -------------------------
        Wire: Projects (normalize to label/value)
@@ -133,6 +144,62 @@ export default class TimesheetEntryModal extends LightningElement {
             this.updateSingleRelatedOptions();
             this.rows = [this.createEmptyRow()];
         }
+        this.fetchRestrictedDates();
+    }
+
+    getIsoWeekAndYear(dateInput) {
+        if (!dateInput) return null;
+        const norm = this.normalizeDate(dateInput);
+        if (!norm) return null;
+        const [y, m, d] = norm.split('-').map(Number);
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        const dayNum = dt.getUTCDay() || 7;
+        dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+        const weekNumber = Math.ceil((((dt - yearStart) / 86400000) + 1) / 7);
+        return { weekNumber, year: dt.getUTCFullYear() };
+    }
+
+    async fetchRestrictedDates(forDate) {
+        const target = forDate || this.entryDate || new Date().toISOString().split('T')[0];
+        const info = this.getIsoWeekAndYear(target);
+        if (!info) return;
+        const key = `${info.year}-${info.weekNumber}`;
+        if (this.loadedWeeks.has(key)) return;
+        this.loadedWeeks.add(key);
+
+        try {
+            const data = await getRestrictedDatesForWeek({ weekNumber: info.weekNumber, year: info.year });
+            if (data) {
+                const newH = (data.holidays || []).map(d => this.normalizeDate(d));
+                const newL = (data.leaves || []).map(d => this.normalizeDate(d));
+                this.restrictedHolidays = Array.from(new Set([...this.restrictedHolidays, ...newH]));
+                this.restrictedLeaves = Array.from(new Set([...this.restrictedLeaves, ...newL]));
+                const mapCopy = { ...this.halfDayLeaveInfo };
+                (data.halfDayLeaves || []).forEach(hd => {
+                    const nd = this.normalizeDate(hd.date);
+                    if (nd) mapCopy[nd] = hd;
+                });
+                this.halfDayLeaveInfo = mapCopy;
+                this.updateLeaveBanner();
+            }
+        } catch (error) {
+            console.error('Error fetching restricted dates', error);
+        }
+    }
+
+    updateLeaveBanner() {
+        const dates = this.isEditMode
+            ? (this.entryDate ? [this.normalizeDate(this.entryDate)] : [])
+            : (this.rows || []).map(r => r.date ? this.normalizeDate(r.date) : null).filter(Boolean);
+
+        const hdMatches = dates.map(d => this.halfDayLeaveInfo[d]).filter(Boolean);
+        if (hdMatches.length > 0) {
+            const hd = hdMatches[0];
+            this.messageLeave = `Half-day leave (${hd.halfDayType}, ${hd.status}) on ${hd.date}: maximum 5 total hours allowed for that date.`;
+        } else {
+            this.messageLeave = '';
+        }
     }
 
     @track singleRelatedOptions = [];
@@ -150,8 +217,14 @@ export default class TimesheetEntryModal extends LightningElement {
     formatTimeString(sfTime) {
         if (!sfTime) return null;
         if (typeof sfTime === 'string') {
-            const m = sfTime.match(/^(\d{2}):(\d{2})/);
-            if (m) return `${m[1]}:${m[2]}`;
+            // Updated regex to optionally capture AM/PM and preserve it
+            const m = sfTime.match(/^(\d{1,2}):(\d{2})(\s*[ap]m)?/i);
+            if (m) {
+                const hh = m[1].padStart(2, '0');
+                const mm = m[2];
+                const ampm = m[3] ? m[3].trim().toLowerCase() : '';
+                return ampm ? `${hh}:${mm} ${ampm}` : `${hh}:${mm}`;
+            }
             return sfTime;
         }
         if (typeof sfTime === 'object' && sfTime.hours !== undefined) {
@@ -160,15 +233,39 @@ export default class TimesheetEntryModal extends LightningElement {
         return null;
     }
 
+    parseTimeToMinutes(t) {
+        if (!t) return 0;
+        let time = String(t).toLowerCase();
+        let isPm = time.includes('pm');
+        let isAm = time.includes('am');
+        // Remove am/pm for parsing
+        time = time.replace(/[ap]m/g, '').trim();
+        
+        const parts = time.split(':');
+        if (parts.length < 2) return 0;
+        
+        let hours = parseInt(parts[0], 10);
+        let minutes = parseInt(parts[1], 10);
+        
+        if (isNaN(hours) || isNaN(minutes)) return 0;
+
+        if (isPm && hours < 12) hours += 12;
+        if (isAm && hours === 12) hours = 0;
+        
+        // Final fallback: if no AM/PM, and it's 12:xx, it's 12:xx (Noon) 
+        // unless it's explicitly 00:xx (Midnight).
+        if (!isAm && !isPm && hours === 0 && !t.startsWith('00:')) hours = 12;
+
+        return hours * 60 + minutes;
+    }
+
     /* ================= Single-entry handlers ================= */
     handleInputChange(event) {
-        // Note: using label is fine for single inputs in your current HTML, but we also
-        // guard on input name/data attributes if you change labels later.
         const label = event.target.label;
         const name = event.target.name;
         const value = event.target.value;
 
-        // Project combobox sets employmentStatus from projectOptions
+        // Assignments (Always run so state stays in sync)
         if (label === 'Project *' || name === 'entryProject') {
             this.entryProject = value;
             const sel = this.projectOptions.find(p => p.value === value);
@@ -182,20 +279,41 @@ export default class TimesheetEntryModal extends LightningElement {
             this.entryDate = value;
         } else if (label === 'Start Time' || name === 'startTime') {
             this.startTime = value;
-            this.hoursWorked = null; // Clear direct entry if times adjusted
+            this.hoursWorked = null;
         } else if (label === 'End Time' || name === 'endTime') {
             this.endTime = value;
-            this.hoursWorked = null; // Clear direct entry if times adjusted
+            this.hoursWorked = null;
         } else if (label === 'Hours Worked' || name === 'hoursWorked') {
             this.hoursWorked = value;
-            this.startTime = null; // Clear times to prevent conflict
+            this.startTime = null;
             this.endTime = null;
         } else if (label === 'Task *' || name === 'task') {
             this.task = value;
         } else if (label === 'Status *' || name === 'entryStatus') {
             this.status = value;
         }
-        this.calculateHours();
+
+        // Validation & Calculation trigger
+        if (label === 'Date' || name === 'entryDate' || label === 'Project *' || name === 'entryProject' ||
+            label === 'Hours Worked' || name === 'hoursWorked' || label === 'Start Time' || name === 'startTime' || 
+            label === 'End Time' || name === 'endTime') {
+            
+            this.calculateHours(); // Updates this.totalHours
+            if (this.entryDate) {
+                this.fetchRestrictedDates(this.entryDate);
+            }
+            
+            // Check for WH Date feedback
+            const isWH = this.isWeekend(this.entryDate) || this.restrictedHolidays.includes(this.normalizeDate(this.entryDate));
+            this.messageWH = isWH ? 'This entry is on a weekend/holiday and will require manager pre-approval.' : '';
+            this.updateLeaveBanner();
+            
+            // Re-validate date restriction
+            const dateInput = this.template.querySelector('[data-field="date"]') || this.template.querySelector('lightning-input[type="date"]');
+            if (dateInput && this.entryDate) {
+                this.validateDateInput(dateInput, this.entryDate, this.entryProject, this.totalHours);
+            }
+        }
     }
 
     calculateHours() {
@@ -205,9 +323,8 @@ export default class TimesheetEntryModal extends LightningElement {
             this.regularHours = Math.round((total > 8 ? 8 : total) * 100) / 100;
             this.overtimeHours = Math.round((total > 8 ? total - 8 : 0) * 100) / 100;
         } else if (this.startTime && this.endTime) {
-            const [sh, sm] = this.startTime.split(':'); const [eh, em] = this.endTime.split(':');
-            const start = parseInt(sh, 10) * 60 + parseInt(sm, 10);
-            const end = parseInt(eh, 10) * 60 + parseInt(em, 10);
+            const start = this.parseTimeToMinutes(this.startTime);
+            const end = this.parseTimeToMinutes(this.endTime);
             const totalM = Math.max(0, end - start);
             const total = totalM / 60;
             this.totalHours = Math.round(total * 100) / 100;
@@ -230,21 +347,31 @@ export default class TimesheetEntryModal extends LightningElement {
         let normalizedDate = this.normalizeDate(this.entryDate);
         if (!normalizedDate) { this.showToast('Error', 'Invalid date format', 'error'); return; }
 
-        const normalizeTime = t => {
-            if (!t) return null;
-            if (/^\d{2}:\d{2}$/.test(t)) return t;
-            const parts = String(t).split(':');
-            if (parts.length >= 2) return String(parts[0]).padStart(2, '0') + ':' + String(parts[1]).padStart(2, '0');
-            return null;
-        };
-
-        const st = normalizeTime(this.startTime);
-        const et = normalizeTime(this.endTime);
+        const st = this.formatTimeString(this.startTime);
+        const et = this.formatTimeString(this.endTime);
+        
         if (st && et) {
-            const [sh, sm] = st.split(':'), [eh, em] = et.split(':');
-            if ((parseInt(eh, 10) * 60 + parseInt(em, 10)) < (parseInt(sh, 10) * 60 + parseInt(sm, 10))) {
+            const startMins = this.parseTimeToMinutes(st);
+            const endMins = this.parseTimeToMinutes(et);
+            if (endMins <= startMins) {
                 this.showToast('Error', 'End time must be after start time', 'error'); return;
             }
+        }
+
+        // Wait for live leave/date validation before calling Apex (prevents race condition)
+        const dateErr = await checkDate({
+            entryDate: normalizedDate,
+            projectId: this.entryProject || null,
+            hours: this.totalHours || 0
+        });
+        const dateInput = this.template.querySelector('[data-field="date"]') || this.template.querySelector('lightning-input[type="date"]');
+        if (dateInput) {
+            dateInput.setCustomValidity(dateErr || '');
+            dateInput.reportValidity();
+        }
+        if (dateErr) {
+            this.errorMessage = dateErr;
+            return;
         }
 
         const fields = {
@@ -258,7 +385,6 @@ export default class TimesheetEntryModal extends LightningElement {
             Overtime_Hours__c: this.overtimeHours || 0,
             Total_Hours__c: this.totalHours || 0,
             Billing_Status__c: this.employmentStatus || null,
-            Approval_Status__c: this.isEditMode ? 'Draft' : (this.approvalStatus || 'Draft'),
             Related_Project__c: this.relatedProjectId || null
         };
         console.log('Saving entry with fields', fields);
@@ -316,6 +442,8 @@ export default class TimesheetEntryModal extends LightningElement {
         const value = event.target.value;
         const copy = [...this.rows];
         const row = { ...copy[idx] };
+
+        // Assignments (Always run so state stays in sync)
         if (field === 'projectId') {
             row.projectId = value;
             const proj = this.projectOptions.find(p => p.value === value);
@@ -323,42 +451,82 @@ export default class TimesheetEntryModal extends LightningElement {
             row.isRD = (proj ? proj.label === RD_LABEL : false);
             if (row.isRD) row.relatedOptions = this.projectOptions;
             else row.relatedOptions = [];
-            
             if (!row.isRD) row.relatedProjectId = null;
-            console.log('row.employmentStatus' + row.employmentStatus)
         } else if (field === 'relatedProjectId') {
             row.relatedProjectId = value;
         } else if (field === 'date') {
             row.date = value;
-            // Weekend validation
-            if (value) {
-                const selectedDate = new Date(value);
-                const dayOfWeek = selectedDate.getDay(); // 0 = Sunday, 6 = Saturday
-                if (dayOfWeek === 0 || dayOfWeek === 6) {
-                    event.target.setCustomValidity('Weekends (Sat/Sun) are not allowed');
-                } else {
-                    event.target.setCustomValidity(''); // Clear error
-                }
-                event.target.reportValidity();
-            }
-        }
-        else if (field === 'startTime') {
+        } else if (field === 'startTime') {
             row.startTime = value;
             row.hoursWorked = null;
-        }
-        else if (field === 'endTime') {
+        } else if (field === 'endTime') {
             row.endTime = value;
             row.hoursWorked = null;
-        }
-        else if (field === 'hoursWorked') {
+        } else if (field === 'hoursWorked') {
             row.hoursWorked = value;
-            row.startTime = null; // Clear times to prevent conflict
+            row.startTime = null;
             row.endTime = null;
+        } else if (field === 'task') {
+            row.task = value ? value.trim() : '';
+        } else if (field === 'status') {
+            row.status = value;
         }
-        else if (field === 'task') row.task = value ? value.trim() : '';
-        else if (field === 'status') row.status = value;
-        copy[idx] = row; this.rows = copy;
-        if (field === 'startTime' || field === 'endTime' || field === 'hoursWorked') this.calculateRowHours(idx);
+        
+        copy[idx] = row; 
+        this.rows = copy;
+
+        // Validation & Calculation trigger
+        if (field === 'date' || field === 'projectId' || field === 'startTime' || field === 'endTime' || field === 'hoursWorked') {
+            this.calculateRowHours(idx);
+            if (this.rows[idx] && this.rows[idx].date) {
+                this.fetchRestrictedDates(this.rows[idx].date);
+            }
+            
+            // Check for WH and update overall message if any row is WH
+            const whRows = this.rows.filter(r => r.date && (this.isWeekend(r.date) || this.restrictedHolidays.includes(this.normalizeDate(r.date))));
+            this.messageWH = whRows.length > 0 ? 'Some entries are on weekends/holidays and will require manager pre-approval.' : '';
+            this.updateLeaveBanner();
+
+            setTimeout(() => {
+                const dateInput = this.template.querySelector(`[data-index="${idx}"][data-field="date"]`);
+                const updatedRow = this.rows[idx];
+                if (dateInput && updatedRow.date) {
+                    this.validateDateInput(dateInput, updatedRow.date, updatedRow.projectId, updatedRow.totalHours);
+                }
+            }, 0);
+        }
+    }
+
+    // Helper to check if a date is restricted
+    async validateDateInput(target, dateValue, projectId, hours) {
+        if (!dateValue) {
+            target.setCustomValidity('');
+            target.reportValidity();
+            return;
+        }
+
+        const normalized = this.normalizeDate(dateValue);
+        // Fix: Use local-safe date parsing for weekend check
+        const [y, m, d] = dateValue.split('-').map(Number);
+        const dateObj = new Date(y, m - 1, d);
+        const day = dateObj.getDay();
+
+        // Local check is now only a hint; the server bypasses weekend check for certain projects
+        // So we call the server-side check mostly.
+        
+        try {
+            const errorMessage = await checkDate({ 
+                entryDate: normalized, 
+                projectId: projectId || null, 
+                hours: hours || 0 
+            });
+            target.setCustomValidity(errorMessage || '');
+            target.reportValidity();
+        } catch (error) {
+            console.error('Validation failed', error);
+            target.setCustomValidity('');
+            target.reportValidity();
+        }
     }
 
     // Helper to check if a date is a weekend
@@ -377,9 +545,8 @@ export default class TimesheetEntryModal extends LightningElement {
             row.regularHours = Math.round((total > 8 ? 8 : total) * 100) / 100;
             row.overtimeHours = Math.round((total > 8 ? total - 8 : 0) * 100) / 100;
         } else if (row.startTime && row.endTime) {
-            const [sh, sm] = row.startTime.split(':'); const [eh, em] = row.endTime.split(':');
-            const start = parseInt(sh, 10) * 60 + parseInt(sm, 10);
-            const end = parseInt(eh, 10) * 60 + parseInt(em, 10);
+            const start = this.parseTimeToMinutes(row.startTime);
+            const end = this.parseTimeToMinutes(row.endTime);
             const totalM = Math.max(0, end - start); const total = Math.round((totalM / 60) * 100) / 100;
             row.totalHours = total;
             row.regularHours = Math.round((total > 8 ? 8 : total) * 100) / 100;
@@ -481,6 +648,37 @@ export default class TimesheetEntryModal extends LightningElement {
             return;
         }
 
+        // --- STEP 1B: AWAIT SERVER DATE / LEAVE CHECK (prevents fast-click race condition) ---
+        const batchHoursByDate = {};
+        for (let i = 0; i < this.rows.length; i++) {
+            const r = this.rows[i];
+            const normalized = this.normalizeDate(r.date);
+            if (!normalized) continue;
+            const dateInput = this.template.querySelector(`[data-index="${i}"][data-field="date"]`);
+            const errMsg = await checkDate({
+                entryDate: normalized,
+                projectId: r.projectId || null,
+                hours: r.totalHours || 0
+            });
+            if (dateInput) {
+                dateInput.setCustomValidity(errMsg || '');
+                dateInput.reportValidity();
+            }
+            if (errMsg) {
+                this.errorMessage = `Row ${i + 1}: ${errMsg}`;
+                return;
+            }
+            batchHoursByDate[normalized] = (batchHoursByDate[normalized] || 0) + (parseFloat(r.totalHours) || 0);
+        }
+        // Check combined half-day hours across multiple rows for the same date
+        for (const dt of Object.keys(batchHoursByDate)) {
+            if (this.halfDayLeaveInfo[dt] && batchHoursByDate[dt] > 5) {
+                const hd = this.halfDayLeaveInfo[dt];
+                this.errorMessage = `Cannot log ${batchHoursByDate[dt]} total hours on ${dt} (${hd.halfDayType}, ${hd.status} half-day leave): maximum 5 hours allowed.`;
+                return;
+            }
+        }
+
         // --- STEP 2: PAYLOAD BUILDING ---
         const payload = [];
         for (let i = 0; i < this.rows.length; i++) {
@@ -498,8 +696,7 @@ export default class TimesheetEntryModal extends LightningElement {
 
             // Time logic check
             if (st && et) {
-                const [sh, sm] = st.split(':'), [eh, em] = et.split(':');
-                if ((parseInt(eh, 10) * 60 + parseInt(em, 10)) < (parseInt(sh, 10) * 60 + parseInt(sm, 10))) {
+                if (this.parseTimeToMinutes(et) <= this.parseTimeToMinutes(st)) {
                     this.errorMessage = `Row ${i + 1}: End time must be after start time.`;
                     return;
                 }
@@ -516,7 +713,6 @@ export default class TimesheetEntryModal extends LightningElement {
                 Overtime_Hours__c: r.overtimeHours || 0,
                 Total_Hours__c: r.totalHours || 0,
                 Billing_Status__c: r.employmentStatus || null,
-                Approval_Status__c: r.approvalStatus || 'Draft',
                 Related_Project__c: r.relatedProjectId || null
             });
         }

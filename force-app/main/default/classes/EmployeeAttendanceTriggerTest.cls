@@ -22,12 +22,12 @@ public class EmployeeAttendanceTriggerTest {
             Check_In_Time__c = lateTime
         );
         
-        // 3. Test Manual Override (10:15 AM but manually set to 'Half Day')
+        // 3. Test Manual Override (9:30 AM but manually set to 'Late')
         Employee_Attendance__c att3 = new Employee_Attendance__c(
             Employee_Name__c = u.Id,
             Date__c = Date.today(),
-            Check_In_Time__c = lateTime,
-            Status__c = 'Half Day'
+            Check_In_Time__c = presentTime,
+            Status__c = 'Late'
         );
         
         Test.startTest();
@@ -41,6 +41,6 @@ public class EmployeeAttendanceTriggerTest {
         
         System.assertEquals('Present', att1.Status__c, '9:30 AM should be Present');
         System.assertEquals('Late', att2.Status__c, '10:15 AM should be Late');
-        System.assertEquals('Half Day', att3.Status__c, 'Manual status should not be overridden');
+        System.assertEquals('Late', att3.Status__c, 'Manual status should not be overridden');
     }
 }

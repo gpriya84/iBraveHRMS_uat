@@ -416,6 +416,7 @@ handleEmployeeNameSuggestionClick(event) {
             'managerName': 'Employee_Name__r.Manager.Name',
             'department': 'Employee_Name__r.Department',
             'date': 'Date__c',
+            'status': 'status', // 🟢 Sort mapping for Status / Work Mode column
             'checkInTime': 'Check_In_Time__c',
             'checkOutTime': 'Check_Out_Time__c',
             'hoursWorked': 'Hours_Worked__c',
@@ -463,8 +464,12 @@ handleEmployeeNameSuggestionClick(event) {
     /**
      * ✅ FIXED: Export CSV with proper file download (LWS compatible)
      */
+    handleExportExcel() {
+        this.handleExportCSV();
+    }
+    
     handleExportCSV() {
-        console.log('Exporting to CSV...');
+        console.log('Exporting attendance data...');
         
         if (!this.filtersHaveBeenApplied) {
             this.showToast('No Data', 'Please apply filters first to export data', 'warning');
@@ -488,36 +493,462 @@ handleEmployeeNameSuggestionClick(event) {
         
         exportAttendanceToCSV({ filterParams: filterParams })
             .then(csvContent => {
-                console.log('✅ CSV export successful');
+                console.log('✅ Export data retrieved, building styled Excel (.xlsx) report');
                 
-                // ✅ FIXED: Use proper file download method compatible with Lightning Web Security
-                this.downloadCSVFile(csvContent);
+                try {
+                    this.downloadExcelFile(csvContent);
+                    this.showToast('Success', 'Attendance Excel report (.xlsx) downloaded successfully', 'success');
+                } catch (excelError) {
+                    console.warn('Excel export error, falling back to CSV:', excelError);
+                    this.downloadCSVFile(csvContent);
+                    this.showToast('Success', 'Attendance report downloaded successfully', 'success');
+                }
                 
-                this.showToast('Success', 'CSV file downloaded successfully', 'success');
                 this.isLoading = false;
-                
             })
             .catch(error => {
-                console.error('❌ CSV export error:', error);
-                this.showToast('Error', 'Failed to export CSV: ' + this.parseError(error), 'error');
+                console.error('❌ Export error:', error);
+                this.showToast('Error', 'Failed to export: ' + this.parseError(error), 'error');
                 this.isLoading = false;
             });
     }
     
     /**
-     * ✅ NEW: Download CSV file using Lightning Web Security compatible method
+     * ✅ Download formatted Excel (.xlsx) spreadsheet with bold headers, color-coded work statuses, and gridlines
      */
-    downloadCSVFile(csvContent) {
-        // Create a hidden link element
-        const hiddenElement = document.createElement('a');
-        hiddenElement.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent);
-        hiddenElement.target = '_blank';
-        hiddenElement.download = `Attendance_Report_${this.getCurrentDateTimeString()}.csv`;
+    downloadExcelFile(csvContent) {
+        const zipBytes = this.generateXLSXFromCSV(csvContent);
         
-        // Append to body, click, and remove
+        let blob;
+        let url;
+        try {
+            blob = new Blob([zipBytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            url = URL.createObjectURL(blob);
+        } catch (e1) {
+            // LWS restricts certain MIME types. Fallback to text/plain which is whitelisted by LWS for downloads
+            blob = new Blob([zipBytes], { type: 'text/plain' });
+            url = URL.createObjectURL(blob);
+        }
+        
+        const hiddenElement = document.createElement('a');
+        hiddenElement.href = url;
+        hiddenElement.download = `Attendance_Report_${this.getCurrentDateTimeString()}.xlsx`;
+        hiddenElement.style.display = 'none';
+        
         document.body.appendChild(hiddenElement);
         hiddenElement.click();
         document.body.removeChild(hiddenElement);
+        
+        setTimeout(() => {
+            URL.revokeObjectURL(url);
+        }, 1000);
+    }
+
+    /**
+     * Generates genuine OpenXML Spreadsheet (.xlsx) binary bytes from CSV content
+     */
+    generateXLSXFromCSV(csvContent) {
+        const rows = this.parseCSV(csvContent);
+        if (!rows || rows.length === 0) {
+            throw new Error('No records available to export');
+        }
+
+        const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+        const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+        const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+        const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Attendance Report" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>`;
+
+        const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="8">
+    <font><sz val="10"/><name val="Calibri"/><color rgb="FF181818"/></font>
+    <font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF2E844A"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF0176D3"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFB86700"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFEA001E"/></font>
+    <font><sz val="10"/><name val="Calibri"/><color rgb="FF706E6B"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF7F27CB"/></font>
+  </fonts>
+  <fills count="9">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0070D2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE8F5E8"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE8F4F9"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFF4E5"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFDE8E8"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF3F3F3"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF3E8FD"/></patternFill></fill>
+  </fills>
+  <borders count="3">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFD8DDE6"/></left>
+      <right style="thin"><color rgb="FFD8DDE6"/></right>
+      <top style="thin"><color rgb="FFD8DDE6"/></top>
+      <bottom style="thin"><color rgb="FFD8DDE6"/></bottom>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FF005FB2"/></left>
+      <right style="thin"><color rgb="FF005FB2"/></right>
+      <top style="thin"><color rgb="FF005FB2"/></top>
+      <bottom style="thin"><color rgb="FF005FB2"/></bottom>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="9">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="7" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+  </cellXfs>
+</styleSheet>`;
+
+        let sheetDataXml = '';
+        const headerRow = rows[0];
+        sheetDataXml += '<row r="1" ht="28" customHeight="1">';
+        for (let c = 0; c < headerRow.length; c++) {
+            const colLetter = this.getColumnLetter(c + 1);
+            sheetDataXml += `<c r="${colLetter}1" t="inlineStr" s="1"><is><t>${this.escapeXml(headerRow[c])}</t></is></c>`;
+        }
+        sheetDataXml += '</row>';
+
+        for (let r = 1; r < rows.length; r++) {
+            const row = rows[r];
+            const rowNum = r + 1;
+            sheetDataXml += `<row r="${rowNum}" ht="22" customHeight="1">`;
+            
+            for (let c = 0; c < row.length; c++) {
+                const colLetter = this.getColumnLetter(c + 1);
+                const val = row[c] !== undefined ? row[c] : '';
+                
+                let sIdx = 0;
+                if (c === 5) {
+                    sIdx = this.getStatusStyleIndex(val);
+                } else if (c === 0 || c === 4 || c === 6 || c === 7 || c === 8 || c === 10) {
+                    sIdx = 8;
+                }
+                
+                sheetDataXml += `<c r="${colLetter}${rowNum}" t="inlineStr" s="${sIdx}"><is><t>${this.escapeXml(val)}</t></is></c>`;
+            }
+            sheetDataXml += '</row>';
+        }
+
+        const sheet1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews>
+    <sheetView tabSelected="1" workbookViewId="0">
+      <pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>
+    </sheetView>
+  </sheetViews>
+  <cols>
+    <col min="1" max="1" width="16" customWidth="1"/>
+    <col min="2" max="2" width="26" customWidth="1"/>
+    <col min="3" max="3" width="22" customWidth="1"/>
+    <col min="4" max="4" width="20" customWidth="1"/>
+    <col min="5" max="5" width="14" customWidth="1"/>
+    <col min="6" max="6" width="22" customWidth="1"/>
+    <col min="7" max="7" width="16" customWidth="1"/>
+    <col min="8" max="8" width="16" customWidth="1"/>
+    <col min="9" max="9" width="15" customWidth="1"/>
+    <col min="10" max="10" width="20" customWidth="1"/>
+    <col min="11" max="11" width="16" customWidth="1"/>
+  </cols>
+  <sheetData>
+    ${sheetDataXml}
+  </sheetData>
+</worksheet>`;
+
+        const files = [
+            { name: '[Content_Types].xml', data: contentTypes },
+            { name: '_rels/.rels', data: rels },
+            { name: 'xl/_rels/workbook.xml.rels', data: wbRels },
+            { name: 'xl/workbook.xml', data: workbook },
+            { name: 'xl/styles.xml', data: styles },
+            { name: 'xl/worksheets/sheet1.xml', data: sheet1 }
+        ];
+
+        return this.createZip(files);
+    }
+
+    /**
+     * Parse CSV string into array of rows and cell values
+     */
+    parseCSV(csvText) {
+        const lines = [];
+        let row = [];
+        let inQuotes = false;
+        let currentField = '';
+        
+        for (let i = 0; i < csvText.length; i++) {
+            const c = csvText[i];
+            const next = csvText[i + 1];
+            
+            if (c === '"') {
+                if (inQuotes && next === '"') {
+                    currentField += '"';
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
+            } else if (c === ',' && !inQuotes) {
+                row.push(currentField);
+                currentField = '';
+            } else if ((c === '\r' || c === '\n') && !inQuotes) {
+                if (c === '\r' && next === '\n') {
+                    i++;
+                }
+                row.push(currentField);
+                currentField = '';
+                if (row.length > 0 && (row.length > 1 || row[0] !== '')) {
+                    lines.push(row);
+                }
+                row = [];
+            } else {
+                currentField += c;
+            }
+        }
+        if (currentField || row.length > 0) {
+            row.push(currentField);
+            if (row.length > 0 && (row.length > 1 || row[0] !== '')) {
+                lines.push(row);
+            }
+        }
+        return lines;
+    }
+
+    /**
+     * Map Status / Work Mode value to style index
+     */
+    getStatusStyleIndex(statusText) {
+        if (!statusText) return 8;
+        const s = String(statusText).toLowerCase();
+        if (s.includes('office') || s.includes('wfo')) {
+            return 2; // Green
+        } else if (s.includes('home') || s.includes('wfh')) {
+            return 3; // Blue
+        } else if (s.includes('leave')) {
+            return 4; // Orange/Amber
+        } else if (s.includes('missing')) {
+            return 5; // Red
+        } else if (s.includes('weekend')) {
+            return 6; // Gray
+        } else if (s.includes('holiday')) {
+            return 7; // Purple
+        }
+        return 8; // Centered
+    }
+
+    /**
+     * Escape XML special characters
+     */
+    escapeXml(value) {
+        if (value === null || value === undefined) {
+            return '';
+        }
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;');
+    }
+
+    /**
+     * Get Excel column letter (1 -> A, 2 -> B, etc.)
+     */
+    getColumnLetter(colIndex) {
+        let letter = '';
+        let temp = colIndex;
+        while (temp > 0) {
+            const mod = (temp - 1) % 26;
+            letter = String.fromCharCode(65 + mod) + letter;
+            temp = Math.floor((temp - mod) / 26);
+        }
+        return letter;
+    }
+
+    /**
+     * Creates an uncompressed Store-method ZIP archive
+     */
+    createZip(files) {
+        const encoder = new TextEncoder();
+        const fileEntries = [];
+        let localHeadersSize = 0;
+
+        for (const file of files) {
+            const nameBytes = encoder.encode(file.name);
+            const dataBytes = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
+            const crc = this.crc32(dataBytes);
+            fileEntries.push({
+                nameBytes,
+                dataBytes,
+                crc,
+                uncompressedSize: dataBytes.length,
+                compressedSize: dataBytes.length,
+                offset: localHeadersSize
+            });
+            localHeadersSize += 30 + nameBytes.length + dataBytes.length;
+        }
+
+        let centralDirSize = 0;
+        for (const entry of fileEntries) {
+            centralDirSize += 46 + entry.nameBytes.length;
+        }
+
+        const totalSize = localHeadersSize + centralDirSize + 22;
+        const buffer = new Uint8Array(totalSize);
+        const view = new DataView(buffer.buffer);
+        let pos = 0;
+
+        // Local File Headers + Data
+        for (const entry of fileEntries) {
+            view.setUint32(pos, 0x04034b50, true); pos += 4;
+            view.setUint16(pos, 20, true); pos += 2;
+            view.setUint16(pos, 0x0800, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint32(pos, entry.crc, true); pos += 4;
+            view.setUint32(pos, entry.compressedSize, true); pos += 4;
+            view.setUint32(pos, entry.uncompressedSize, true); pos += 4;
+            view.setUint16(pos, entry.nameBytes.length, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            buffer.set(entry.nameBytes, pos); pos += entry.nameBytes.length;
+            buffer.set(entry.dataBytes, pos); pos += entry.dataBytes.length;
+        }
+
+        const centralDirOffset = pos;
+
+        // Central Directory
+        for (const entry of fileEntries) {
+            view.setUint32(pos, 0x02014b50, true); pos += 4;
+            view.setUint16(pos, 20, true); pos += 2;
+            view.setUint16(pos, 20, true); pos += 2;
+            view.setUint16(pos, 0x0800, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint32(pos, entry.crc, true); pos += 4;
+            view.setUint32(pos, entry.compressedSize, true); pos += 4;
+            view.setUint32(pos, entry.uncompressedSize, true); pos += 4;
+            view.setUint16(pos, entry.nameBytes.length, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint32(pos, 0, true); pos += 4;
+            view.setUint32(pos, entry.offset, true); pos += 4;
+            buffer.set(entry.nameBytes, pos); pos += entry.nameBytes.length;
+        }
+
+        // End of Central Directory
+        view.setUint32(pos, 0x06054b50, true); pos += 4;
+        view.setUint16(pos, 0, true); pos += 2;
+        view.setUint16(pos, 0, true); pos += 2;
+        view.setUint16(pos, fileEntries.length, true); pos += 2;
+        view.setUint16(pos, fileEntries.length, true); pos += 2;
+        view.setUint32(pos, centralDirSize, true); pos += 4;
+        view.setUint32(pos, centralDirOffset, true); pos += 4;
+        view.setUint16(pos, 0, true); pos += 2;
+
+        return buffer;
+    }
+
+    /**
+     * Fast CRC32 calculation
+     */
+    crc32(bytes) {
+        if (!this._crcTable) {
+            const table = new Uint32Array(256);
+            for (let n = 0; n < 256; n++) {
+                let c = n;
+                for (let k = 0; k < 8; k++) {
+                    c = ((c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1));
+                }
+                table[n] = c;
+            }
+            this._crcTable = table;
+        }
+        let crc = 0 ^ (-1);
+        for (let i = 0; i < bytes.length; i++) {
+            crc = (crc >>> 8) ^ this._crcTable[(crc ^ bytes[i]) & 0xFF];
+        }
+        return (crc ^ (-1)) >>> 0;
+    }
+
+    /**
+     * ✅ Fallback CSV download
+     */
+    downloadCSVFile(csvContent) {
+        // LWS requires an explicitly whitelisted MIME type like 'text/plain'
+        // UTF-8 BOM (\uFEFF) ensures Excel properly handles characters
+        const universalBOM = '\uFEFF';
+        const blob = new Blob([universalBOM + csvContent], { type: 'text/plain' });
+        const url = URL.createObjectURL(blob);
+        
+        // Create hidden link element
+        const hiddenElement = document.createElement('a');
+        hiddenElement.href = url;
+        hiddenElement.download = `Attendance_Report_${this.getCurrentDateTimeString()}.csv`;
+        hiddenElement.style.display = 'none';
+        
+        document.body.appendChild(hiddenElement);
+        hiddenElement.click();
+        document.body.removeChild(hiddenElement);
+        
+        // Revoke Object URL to free memory
+        setTimeout(() => {
+            URL.revokeObjectURL(url);
+        }, 500);
     }
     
     handleFullscreen() {

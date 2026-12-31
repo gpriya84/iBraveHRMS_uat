@@ -32,56 +32,20 @@
 
             <!-- FORM (Hidden by default) -->
             <template if:true={showForm}>
-                <div class="slds-box slds-theme_default slds-m-bottom_medium">
-                    
+                
                     <!-- Employee Info Section -->
-                    <div class="form-section">
-                        <div class="form-section-title">Employee Information</div>
-                        <div class="form-row">
-                            <lightning-input
-                                label="Employee Name"
-                                value={employeeName}
-                                disabled>
-                            </lightning-input>
-
-                            <lightning-input
-                                label="Employment Type"
-                                value={employmentType}
-                                disabled>
-                            </lightning-input>
-                        </div>
-
-                        <lightning-input
-                            label="Manager"
-                            value={managerName}
-                            disabled>
-                        </lightning-input>
-                    </div>
+                    
+                        <div class="form-row-three">
+    <lightning-input label="Employee Name" value={employeeName} disabled></lightning-input>
+    <lightning-input label="Employment Type" value={employmentType} disabled></lightning-input>
+    <lightning-input label="Manager" value={managerName} disabled></lightning-input>
+</div>
 
                     <!-- Request Details Section -->
-                    <div class="form-section">
-                        <div class="form-section-title">Request Details</div>
-                        <div class="form-row">
-                            <lightning-input
-                                type="date"
-                                label="Start Date"
-                                min={today}
-                                name="startDate"
-                                value={startDate}
-                                onchange={handleChange}
-                                required>
-                            </lightning-input>
-
-                            <lightning-input
-                                type="date"
-                                label="End Date"
-                                min={today}
-                                name="endDate"
-                                value={endDate}
-                                onchange={handleChange}
-                                required>
-                            </lightning-input>
-                        </div>
+                    <div class="form-row-date">
+    <lightning-input type="date" label="Start Date" min={today} name="startDate" value={startDate} onchange={handleChange} required></lightning-input>
+    <lightning-input type="date" label="End Date" min={today} name="endDate" value={endDate} onchange={handleChange} required></lightning-input>
+</div>
 
                         <!-- ⚠️ OVERLAP WARNING MESSAGE -->
                     <template if:true={hasOverlap}>
@@ -183,7 +147,7 @@
                             placeholder="Please provide a detailed reason for your work from home request..."
                             required>
                         </lightning-textarea>
-                    </div>
+                   
 
                     <!-- Info Message -->
                     <div class="info-message">
@@ -210,7 +174,7 @@
                         </lightning-button>
                     </div>
 
-                </div>
+               
             </template>
 
             <!-- SUBMITTED REQUESTS TABLE -->
@@ -221,10 +185,84 @@
                     </h3>
                     <lightning-datatable
                         key-field="Id"
-                        data={requests}
+                        data={paginatedRequests}
                         columns={columns}
+                        onrowaction={handleRowAction}
                         hide-checkbox-column>
                     </lightning-datatable>
+
+                    <!-- ====== PAGINATION CONTROLS ====== -->
+                    <div class="pagination-container">
+                        <!-- Left: Records Info -->
+                        <div class="pagination-info">
+                            <span>Showing {paginationStart} to {paginationEnd} of {totalRecords} records</span>
+                            <span class="pagination-divider">•</span>
+                            <span>Page {currentPage} of {totalPages}</span>
+                        </div>
+
+                        <!-- Right: Pagination Controls -->
+                        <div class="pagination-controls">
+                            <!-- Records Per Page Dropdown -->
+                            <div class="records-per-page">
+                                <span>Records per page:</span>
+                                <lightning-combobox
+                                    name="recordsPerPage"
+                                    label=""
+                                    value={recordsPerPage}
+                                    options={recordsPerPageOptions}
+                                    onchange={handleRecordsPerPageChange}
+                                    class="records-dropdown">
+                                </lightning-combobox>
+                            </div>
+
+                            <!-- Navigation Buttons -->
+                            <div class="pagination-buttons">
+                                <lightning-button-icon
+                                    icon-name="utility:left"
+                                    alternative-text="First"
+                                    title="First Page"
+                                    onclick={handleFirstPage}
+                                    disabled={isFirstPage}
+                                    class="pagination-btn">
+                                </lightning-button-icon>
+
+                                <lightning-button-icon
+                                    icon-name="utility:chevronleft"
+                                    alternative-text="Previous"
+                                    title="Previous Page"
+                                    onclick={handlePreviousPage}
+                                    disabled={isFirstPage}
+                                    class="pagination-btn">
+                                </lightning-button-icon>
+
+                                <!-- Page Number Display -->
+                                <div class="page-display">
+                                    <span class="current-page">{currentPage}</span>
+                                    <span class="page-divider">of</span>
+                                    <span class="total-pages">{totalPages}</span>
+                                </div>
+
+                                <lightning-button-icon
+                                    icon-name="utility:chevronright"
+                                    alternative-text="Next"
+                                    title="Next Page"
+                                    onclick={handleNextPage}
+                                    disabled={isLastPage}
+                                    class="pagination-btn">
+                                </lightning-button-icon>
+
+                                <lightning-button-icon
+                                    icon-name="utility:right"
+                                    alternative-text="Last"
+                                    title="Last Page"
+                                    onclick={handleLastPage}
+                                    disabled={isLastPage}
+                                    class="pagination-btn">
+                                </lightning-button-icon>
+                            </div>
+                        </div>
+                    </div>
+
                 </div>
             </template>
 
@@ -238,5 +276,58 @@
             </template>
 
         </div>
+
+        <!-- CANCEL / REVOKE CONFIRMATION MODAL -->
+        <template if:true={showCancelModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_small" aria-labelledby="cancel-modal-heading" aria-modal="true">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header" style={modalHeaderStyle}>
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={closeCancelModal}>
+                            <lightning-icon icon-name="utility:close" alternative-text="close" size="small"></lightning-icon>
+                            <span class="slds-assistive-text">Close</span>
+                        </button>
+                        <h2 id="cancel-modal-heading" class="slds-text-heading_medium slds-hyphenate" style={modalHeadingStyle}>
+                            {modalActionTitle}
+                        </h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium" id="cancel-modal-content">
+                        <p class="slds-m-bottom_small" style="font-size: 14px; color: #374151;">
+                            Are you sure you want to {modalActionVerbLower} your WFH request for 
+                            <strong>{cancelModalDateRange}</strong> ({cancelModalDays} working day{cancelModalDaysPlural})?
+                        </p>
+
+                        <template if:true={showRevokeDatePicker}>
+                            <div class="slds-box slds-theme_shade slds-m-bottom_small">
+                                <lightning-input
+                                    type="date"
+                                    label="Revoke Effective From"
+                                    value={revokeEffectiveFromDate}
+                                    min={minEffectiveDate}
+                                    max={maxEffectiveDate}
+                                    onchange={handleRevokeDateChange}
+                                    required>
+                                </lightning-input>
+                                <p class="slds-text-body_small slds-m-top_xx-small" style="color: #475569;">
+                                    {partialRevokeSummaryText}
+                                </p>
+                            </div>
+                        </template>
+
+                        <lightning-textarea
+                            label={modalReasonLabel}
+                            placeholder="Enter reason (e.g., coming to office to attend client/team meetings)..."
+                            value={cancelReason}
+                            onchange={handleCancelReasonChange}
+                            required>
+                        </lightning-textarea>
+                    </div>
+                    <footer class="slds-modal__footer" style="background: #f9fafb;">
+                        <lightning-button label="Keep Request" onclick={closeCancelModal} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button variant="destructive" label={modalConfirmButtonLabel} onclick={confirmCancelRequest} is-loading={isCancelling}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
   
 </template>

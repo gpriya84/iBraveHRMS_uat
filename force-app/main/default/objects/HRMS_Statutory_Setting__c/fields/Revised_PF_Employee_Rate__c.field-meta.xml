@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Revised_PF_Employee_Rate__c</fullName>
+    <description>Revised Employee PF contribution rate if amended mid-year by Government (e.g. 12.5% or 11.5%).</description>
+    <label>Revised PF Employee Rate</label>
+    <precision>5</precision>
+    <required>false</required>
+    <scale>2</scale>
+    <trackHistory>false</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>Percent</type>
+</CustomField>

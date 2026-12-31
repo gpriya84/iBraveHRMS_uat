@@ -113,6 +113,10 @@ public class MonthlyAttendanceReportControllerTest {
         System.assertEquals('Employee1 Test', empData.get('employeeName'));
         System.assert(empData.containsKey('daysPayable'));
         System.assert(empData.containsKey('lopDays'));
+        System.assert(empData.containsKey('wfhDays'));
+        System.assert(empData.containsKey('wfoDays'));
+        System.assertEquals(1, empData.get('wfoDays'));
+        System.assertEquals(0, empData.get('wfhDays'));
     }
 
     /* -------------------------

@@ -1,0 +1,234 @@
+.tax-portal-container {
+    padding: 20px;
+    background: #f4f6f9;
+    min-height: 100vh;
+    font-family: 'Salesforce Sans', sans-serif;
+}
+
+.header-section {
+    display: flex;
+    align-items: center;
+    background: white;
+    padding: 20px 24px;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+    margin-bottom: 24px;
+}
+
+.header-text {
+    margin-left: 16px;
+}
+
+.page-title {
+    font-size: 24px;
+    font-weight: 700;
+    color: #1a1a1a;
+    margin: 0;
+}
+
+.page-subtitle {
+    font-size: 14px;
+    color: #666;
+    margin-top: 4px;
+}
+
+.main-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+}
+
+.input-card, .results-card {
+    background: white;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+    overflow: hidden;
+}
+
+.card-header {
+    background: #fafafb;
+    padding: 16px 20px;
+    border-bottom: 1px solid #eef0f3;
+}
+
+.card-header h2 {
+    font-size: 16px;
+    font-weight: 700;
+    color: #1a1a1a;
+    display: flex;
+    align-items: center;
+    margin: 0;
+}
+
+.card-body {
+    padding: 24px;
+}
+
+.income-banner {
+    background: #eef4ff;
+    border: 1px solid #d4e4ff;
+    padding: 16px;
+    border-radius: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+}
+
+.income-label {
+    font-size: 14px;
+    font-weight: 600;
+    color: #014486;
+}
+
+.income-value {
+    font-size: 20px;
+    font-weight: 800;
+    color: #014486;
+}
+
+.form-section-title {
+    font-size: 12px;
+    text-transform: uppercase;
+    font-weight: 700;
+    color: #706e6b;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid #eef0f3;
+    padding-bottom: 4px;
+}
+
+.calc-btn {
+    width: 100%;
+}
+
+.empty-state {
+    text-align: center;
+    padding: 40px 20px;
+    color: #666;
+}
+
+.empty-state img {
+    width: 150px;
+    margin-bottom: 20px;
+    opacity: 0.7;
+}
+
+.comparison-grid {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 24px;
+}
+
+.regime-box {
+    flex: 1;
+    background: #fcfcfc;
+    border: 2px solid #eef0f3;
+    border-radius: 12px;
+    padding: 20px;
+    text-align: center;
+    transition: all 0.3s ease;
+}
+
+.regime-box.recommended {
+    border-color: #2e844a;
+    background: #f3f9f5;
+    box-shadow: 0 4px 12px rgba(46, 132, 74, 0.15);
+    transform: scale(1.02);
+}
+
+.vs-badge {
+    margin: 0 16px;
+    font-weight: 800;
+    color: #999;
+    font-size: 14px;
+}
+
+.regime-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #333;
+    margin-bottom: 8px;
+}
+
+.tax-amount {
+    font-size: 28px;
+    font-weight: 800;
+    color: #1a1a1a;
+    margin-bottom: 4px;
+}
+
+.tax-label {
+    font-size: 12px;
+    color: #666;
+}
+
+.recommendation-banner {
+    display: flex;
+    align-items: flex-start;
+    background: #f3f9f5;
+    border-radius: 8px;
+    padding: 16px;
+    margin-bottom: 24px;
+}
+
+.rec-text {
+    margin-left: 12px;
+    font-size: 14px;
+    color: #1a1a1a;
+    line-height: 1.5;
+}
+
+.highlight-regime {
+    font-weight: 800;
+    color: #2e844a;
+}
+
+.monthly-impact {
+    background: #1a1a1a;
+    color: white;
+    padding: 16px;
+    border-radius: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 32px;
+}
+
+.impact-label {
+    font-weight: 600;
+}
+
+.impact-value {
+    font-size: 20px;
+    font-weight: 800;
+    color: #34d399; /* Bright green */
+}
+
+.submission-section {
+    border-top: 1px solid #eef0f3;
+    padding-top: 24px;
+}
+
+.submit-actions {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.status-badge {
+    margin-top: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #014486;
+    background: #eef4ff;
+    padding: 4px 8px;
+    border-radius: 4px;
+    display: inline-block;
+}
+
+@media (max-width: 768px) {
+    .main-grid {
+        grid-template-columns: 1fr;
+    }
+}

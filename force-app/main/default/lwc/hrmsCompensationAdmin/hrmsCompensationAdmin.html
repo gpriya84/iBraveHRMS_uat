@@ -1,0 +1,661 @@
+<template>
+    <div class="slds-p-around_small compensation-hub">
+        
+        <!-- Header Controls -->
+        <div class="slds-grid slds-grid_vertical-align-center slds-m-bottom_medium slds-p-around_small header-box">
+            <div class="slds-col">
+                <h2 class="slds-text-heading_medium slds-font-weight_bold">
+                    <lightning-icon icon-name="standard:employee_job" size="small" class="slds-m-right_x-small"></lightning-icon>
+                    Employee Compensation &amp; Appraisal Lifecycle Hub
+                </h2>
+                <p class="slds-text-body_small slds-text-color_weak">
+                    Manage continuous multi-year appraisals, Gross-first salary revisions, allowance ratios, and historical salary timelines in a single window.
+                </p>
+            </div>
+            <div class="slds-col slds-no-flex">
+                <lightning-button-icon icon-name="utility:refresh" alternative-text="Refresh" onclick={loadEmployeeDirectory}></lightning-button-icon>
+            </div>
+        </div>
+
+        <!-- Main Two-Column Layout -->
+        <div class="slds-grid slds-gutters">
+            
+            <!-- Left Column: Employee Directory -->
+            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12">
+                <lightning-card title="Employee Directory" icon-name="standard:user">
+                    <div class="slds-p-horizontal_small slds-m-bottom_x-small">
+                        <lightning-input 
+                            type="search" 
+                            placeholder="Search by name, ID..." 
+                            value={searchKey} 
+                            onchange={handleSearchChange} 
+                            variant="label-hidden">
+                        </lightning-input>
+                    </div>
+
+                    <!-- Directory Filters: All Active vs With Active Salary -->
+                    <div class="slds-p-horizontal_small slds-m-bottom_small slds-grid slds-grid_vertical-align-center">
+                        <div class="slds-col">
+                            <lightning-button 
+                                label={lblAllEmployees} 
+                                variant={btnAllVariant} 
+                                size="small" 
+                                data-filter="all" 
+                                onclick={handleFilterMode} 
+                                class="slds-m-right_xx-small">
+                            </lightning-button>
+                            <lightning-button 
+                                label={lblActiveSalary} 
+                                variant={btnActiveSalaryVariant} 
+                                size="small" 
+                                data-filter="activeSalary" 
+                                onclick={handleFilterMode}>
+                            </lightning-button>
+                        </div>
+                    </div>
+
+                    <div class="employee-list-container">
+                        <template if:true={isLoadingDirectory}>
+                            <lightning-spinner alternative-text="Loading employees..." size="small"></lightning-spinner>
+                        </template>
+
+                        <template if:false={isLoadingDirectory}>
+                            <template for:each={filteredEmployees} for:item="emp">
+                                <div key={emp.contactId} 
+                                     class={emp.cssClass} 
+                                     onclick={handleSelectEmployee} 
+                                     data-id={emp.contactId}>
+                                    <div class="slds-grid slds-grid_vertical-align-center slds-grid_align-spread">
+                                        <div>
+                                            <div class="emp-name">{emp.name}</div>
+                                            <div class="emp-meta">{emp.designation} &bull; {emp.employeeId}</div>
+                                        </div>
+                                        <div class="slds-text-align_right">
+                                            <div class="emp-salary">₹{emp.formattedGross}</div>
+                                            <span class="slds-badge slds-badge_lightest slds-text-body_xx-small">{emp.currentRevisionLabel}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </template>
+                        </template>
+                    </div>
+                </lightning-card>
+            </div>
+
+            <!-- Right Column: Selected Employee Workspace & Timeline -->
+            <div class="slds-col slds-size_1-of-1 slds-medium-size_8-of-12">
+                <template if:true={selectedEmployee}>
+                    <lightning-card>
+                        <!-- Employee Banner -->
+                        <div class="slds-p-around_medium profile-banner slds-grid slds-grid_vertical-align-center slds-grid_align-spread">
+                            <div>
+                                <h3 class="slds-text-heading_medium slds-font-weight_bold profile-title">
+                                    {selectedEmployee.name}
+                                    <span class="emp-id-tag">({selectedEmployee.employeeId})</span>
+                                </h3>
+                                <div class="slds-grid slds-wrap slds-gutters_x-small slds-m-top_xx-small meta-row">
+                                    <span class="meta-item"><lightning-icon icon-name="utility:case" size="xx-small"></lightning-icon> {selectedEmployee.department}</span>
+                                    <span class="meta-item"><lightning-icon icon-name="utility:date_time" size="xx-small"></lightning-icon> DOJ: {selectedEmployee.dateOfJoining}</span>
+                                    <span class="meta-item"><lightning-icon icon-name="utility:location" size="xx-small"></lightning-icon> {selectedEmployee.location}</span>
+                                    <span class="meta-item"><lightning-icon icon-name="utility:lock" size="xx-small"></lightning-icon> {selectedEmployee.taxRegime}</span>
+                                    <span class="meta-item"><lightning-icon icon-name="utility:shield" size="xx-small"></lightning-icon> EPS: {selectedEmployee.epsStatusLabel}</span>
+                                </div>
+                            </div>
+                            <div class="slds-grid slds-gutters_x-small">
+                                <div class="slds-col">
+                                    <lightning-button
+                                        variant="neutral"
+                                        label="EPS / Pension Config"
+                                        icon-name="utility:settings"
+                                        onclick={handleOpenEpsModal}>
+                                    </lightning-button>
+                                </div>
+                                <div class="slds-col">
+                                    <lightning-button 
+                                        variant="success" 
+                                        label="Revise Salary / Appraisal" 
+                                        icon-name="utility:money" 
+                                        onclick={handleOpenReviseModal}
+                                        class="btn-revise-action">
+                                    </lightning-button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Timeline & Historical Revisions -->
+                        <div class="slds-p-around_medium">
+                            <div class="slds-grid slds-grid_vertical-align-center slds-m-bottom_small">
+                                <lightning-icon icon-name="standard:historical_views" size="x-small" class="slds-m-right_x-small"></lightning-icon>
+                                <h4 class="slds-text-title_bold slds-text-color_default">Salary Revision &amp; Appraisal History ({historyCount} Records)</h4>
+                            </div>
+
+                            <template if:true={isLoadingWorkspace}>
+                                <lightning-spinner alternative-text="Loading history..." size="medium"></lightning-spinner>
+                            </template>
+
+                            <template if:false={isLoadingWorkspace}>
+                                <div class="timeline-wrapper">
+                                    <template if:true={hasNoHistory}>
+                                        <div class="slds-box slds-theme_shade slds-text-align_center slds-p-around_large slds-m-top_small">
+                                            <lightning-icon icon-name="utility:info_alt" size="medium" class="slds-m-bottom_x-small"></lightning-icon>
+                                            <p class="slds-text-heading_small slds-font-weight_bold">No Previous Salary Revisions Recorded</p>
+                                            <p class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small">Click "Revise Salary / Appraisal" above to configure this employee's initial compensation annexure.</p>
+                                        </div>
+                                    </template>
+                                    <template for:each={salaryHistory} for:item="rev">
+                                        <div key={rev.salaryId} class={rev.cardCss}>
+                                            <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-m-bottom_x-small">
+                                                <div class="slds-grid slds-grid_vertical-align-center slds-wrap">
+                                                    <span class={rev.badgeCss}>{rev.revisionLabel}</span>
+                                                    <template if:true={rev.isActive}>
+                                                        <span class="slds-badge slds-theme_success slds-m-left_xx-small">Active</span>
+                                                        <span class="slds-badge slds-badge_lightest slds-m-left_xx-small" title="Record locked in read-only mode"><lightning-icon icon-name="utility:lock" size="xx-small"></lightning-icon> Locked (Read-Only)</span>
+                                                    </template>
+                                                    <template if:false={rev.isActive}>
+                                                        <template if:true={rev.isPendingApproval}>
+                                                            <span class="slds-badge slds-badge_inverse slds-m-left_xx-small" style="background: #e28704; color: #fff;">Pending Management Approval</span>
+                                                        </template>
+                                                        <template if:false={rev.isPendingApproval}>
+                                                            <span class="slds-badge slds-badge_lightest slds-m-left_xx-small slds-text-color_weak">Archived / Past</span>
+                                                            <span class="slds-badge slds-badge_lightest slds-m-left_xx-small" title="Historical record"><lightning-icon icon-name="utility:lock" size="xx-small"></lightning-icon> Locked</span>
+                                                        </template>
+                                                    </template>
+                                                    <template if:true={rev.isPromotion}>
+                                                        <span class="slds-badge slds-m-left_xx-small" style="background: #7c3aed; color: #fff; font-weight: bold;">🎖️ Promoted: {rev.newDesignation}</span>
+                                                    </template>
+                                                    <strong class="slds-m-left_small slds-text-heading_small">{rev.reasonDisplay}</strong>
+                                                </div>
+                                                <div class="slds-grid slds-grid_vertical-align-center">
+                                                    <div class="slds-text-color_weak slds-text-body_small slds-m-right_small">
+                                                        <lightning-icon icon-name="utility:event" size="xx-small"></lightning-icon>
+                                                        Effective: <strong>{rev.effectiveFromDisplay}</strong> to <strong>{rev.effectiveToDisplay}</strong>
+                                                    </div>
+                                                    <div class="slds-grid slds-grid_vertical-align-center">
+                                                        <lightning-button 
+                                                            variant="neutral" 
+                                                            label="Edit" 
+                                                            icon-name="utility:edit" 
+                                                            size="x-small" 
+                                                            data-id={rev.salaryId} 
+                                                            onclick={handleEditRevision}
+                                                            class="slds-m-right_xx-small">
+                                                        </lightning-button>
+                                                        <template if:true={rev.isPendingApproval}>
+                                                            <lightning-button 
+                                                                variant="brand" 
+                                                                label="Approve &amp; Activate" 
+                                                                icon-name="utility:check" 
+                                                                size="x-small" 
+                                                                data-id={rev.salaryId} 
+                                                                onclick={handleApproveRevision}
+                                                                class="slds-m-right_xx-small">
+                                                            </lightning-button>
+                                                        </template>
+                                                        <lightning-button 
+                                                            variant="neutral" 
+                                                            label="Preview Letter" 
+                                                            icon-name="utility:preview" 
+                                                            size="x-small" 
+                                                            data-id={rev.salaryId} 
+                                                            onclick={handlePreviewLetter}
+                                                            class="slds-m-right_xx-small">
+                                                        </lightning-button>
+                                                        <lightning-button 
+                                                            variant="neutral" 
+                                                            label="Send Letter" 
+                                                            icon-name="utility:email" 
+                                                            size="x-small" 
+                                                            data-id={rev.salaryId} 
+                                                            onclick={handleSendLetter}>
+                                                        </lightning-button>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Stat Breakdown Grid -->
+                                            <div class="slds-grid slds-gutters slds-wrap stat-box-grid">
+                                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                                    <div class="stat-cell">
+                                                        <div class="stat-lbl">Annual Gross Salary</div>
+                                                        <div class="stat-val stat-highlight">₹{rev.formattedGrossAnnual}</div>
+                                                        <div class="stat-sub">₹{rev.formattedGrossMonthly} / mo</div>
+                                                    </div>
+                                                </div>
+                                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                                    <div class="stat-cell">
+                                                        <div class="stat-lbl">Basic Pay</div>
+                                                        <div class="stat-val">₹{rev.formattedBasicMonthly} / mo</div>
+                                                        <div class="stat-sub">Annual: ₹{rev.formattedBasicAnnual}</div>
+                                                    </div>
+                                                </div>
+                                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                                    <div class="stat-cell">
+                                                        <div class="stat-lbl">Net Take-Home</div>
+                                                        <div class="stat-val stat-success">₹{rev.formattedNetMonthly} / mo</div>
+                                                        <div class="stat-sub">Annual: ₹{rev.formattedNetAnnual}</div>
+                                                    </div>
+                                                </div>
+                                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                                    <div class="stat-cell">
+                                                        <div class="stat-lbl">Total Cost To Company</div>
+                                                        <div class="stat-val stat-navy">₹{rev.formattedCtcAnnual}</div>
+                                                        <div class="stat-sub">₹{rev.formattedCtcMonthly} / mo</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </template>
+                                </div>
+                            </template>
+                        </div>
+                    </lightning-card>
+                </template>
+
+                <template if:false={selectedEmployee}>
+                    <lightning-card>
+                        <div class="slds-p-around_large slds-text-align_center slds-text-color_weak">
+                            <lightning-icon icon-name="utility:user" size="large"></lightning-icon>
+                            <p class="slds-m-top_small slds-text-heading_small">Please select an employee from the left panel to view their compensation history.</p>
+                        </div>
+                    </lightning-card>
+                </template>
+            </div>
+        </div>
+
+        <!-- 360 COMPREHENSIVE REVISION MODAL -->
+        <template if:true={isModalOpen}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_large">
+                <div class="slds-modal__container modal-container-wide">
+                    
+                    <!-- Header -->
+                    <header class="slds-modal__header modal-header-dark">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseReviseModal}>
+                            <lightning-icon icon-name="utility:close" alternative-text="close" variant="inverse" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium slds-hyphenate slds-font-weight_bold">
+                            <lightning-icon icon-name="standard:payroll" size="small" class="slds-m-right_x-small"></lightning-icon>
+                            {modalTitle}
+                        </h2>
+                        <p class="slds-m-top_xx-small modal-subtitle">
+                            {modalSubtitle}
+                        </p>
+                    </header>
+
+                    <!-- Body -->
+                    <div class="slds-modal__content slds-p-around_medium" style="max-height: 72vh; overflow-y: auto;">
+                        
+                        <!-- Top Increment Banner -->
+                        <div class="slds-box slds-box_x-small slds-m-bottom_small banner-increment slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                            <div>
+                                <span class="slds-text-title_bold">Starting Gross Compensation:</span>
+                                <span class="slds-m-left_x-small">Current Annual: ₹{selectedEmployee.formattedGross} &rarr; <strong>New Annual: ₹{formattedNewGrossAnnual}</strong></span>
+                            </div>
+                            <div>
+                                <span class="badge-increment">{incrementText}</span>
+                            </div>
+                        </div>
+
+                        <!-- Section 1: Governance & Cadence -->
+                        <div class="section-divider">
+                            <span class="section-title-tag"><lightning-icon icon-name="utility:event" size="xx-small"></lightning-icon> 1. Appraisal Type, Cadence &amp; Effective Dates</span>
+                        </div>
+                        <div class="slds-grid slds-gutters slds-m-bottom_small">
+                            <div class="slds-col slds-size_1-of-4">
+                                <lightning-combobox
+                                    label="Appraisal Type *"
+                                    value={modalData.appraisalType}
+                                    options={appraisalTypeOptions}
+                                    onchange={handleAppraisalTypeChange}>
+                                </lightning-combobox>
+                            </div>
+                            <div class="slds-col slds-size_1-of-4">
+                                <lightning-combobox
+                                    label="Appraisal Cadence / Cycle *"
+                                    value={modalData.cadence}
+                                    options={cadenceOptions}
+                                    onchange={handleCadenceChange}>
+                                </lightning-combobox>
+                            </div>
+                            <div class="slds-col slds-size_1-of-4">
+                                <lightning-input
+                                    type="date"
+                                    label="Effective From Date *"
+                                    value={modalData.effectiveFromDate}
+                                    onchange={handleEffectiveDateChange}>
+                                </lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-4">
+                                <lightning-combobox
+                                    label="Tax Regime"
+                                    value={modalData.taxRegime}
+                                    options={taxRegimeOptions}
+                                    onchange={handleTaxRegimeChange}>
+                                </lightning-combobox>
+                            </div>
+                        </div>
+
+                        <!-- Promotion Role Elevation Sub-Card -->
+                        <template if:true={isPromotion}>
+                            <div class="slds-box slds-box_x-small slds-m-bottom_small slds-theme_shade" style="border-left: 4px solid #7c3aed; background: #faf5ff;">
+                                <div class="slds-grid slds-gutters slds-grid_vertical-align-center">
+                                    <div class="slds-col slds-size_1-of-12 slds-text-align_center">
+                                        <lightning-icon icon-name="standard:reward" size="medium"></lightning-icon>
+                                    </div>
+                                    <div class="slds-col slds-size_5-of-12">
+                                        <p class="slds-text-title_bold" style="color: #6b21a8;">🎖️ Promotion &amp; Role Elevation</p>
+                                        <p class="slds-text-body_small slds-text-color_weak">Current Designation: <strong>{selectedEmployee.designation}</strong></p>
+                                        <p class="slds-text-body_small slds-text-color_weak" style="font-size: 11px;">Upon Management Approval, employee title will auto-update and promotion letter will be dispatched.</p>
+                                    </div>
+                                    <div class="slds-col slds-size_6-of-12">
+                                        <lightning-combobox
+                                            label="New Promoted Designation / Role *"
+                                            value={modalData.newDesignation}
+                                            options={designationOptions}
+                                            onchange={handleNewDesignationChange}
+                                            placeholder="Select elevated company designation..."
+                                            required>
+                                        </lightning-combobox>
+                                    </div>
+                                </div>
+                            </div>
+                        </template>
+
+                        <!-- Section 2: Gross Input & Allowance Sliders -->
+                        <div class="section-divider">
+                            <span class="section-title-tag"><lightning-icon icon-name="utility:sliders" size="xx-small"></lightning-icon> 2. Gross Salary Starting Point &amp; Allowance Controls</span>
+                        </div>
+                        <div class="slds-grid slds-gutters slds-m-bottom_small slds-grid_vertical-align-end">
+                            <div class="slds-col slds-size_1-of-3">
+                                <lightning-input
+                                    type="number"
+                                    formatter="currency"
+                                    label="New Annual Gross Salary (₹) *"
+                                    value={modalData.annualGross}
+                                    onchange={handleGrossChange}
+                                    class="input-gross-bold">
+                                </lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-3">
+                                <lightning-input
+                                    type="number"
+                                    label="Basic % of Gross (Default 60%)"
+                                    value={modalData.basicPct}
+                                    min="1"
+                                    max="100"
+                                    step="0.01"
+                                    onchange={handleBasicPctChange}>
+                                </lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-3">
+                                <lightning-input
+                                    type="number"
+                                    label="HRA % of Basic (Default 50%)"
+                                    value={modalData.hraPct}
+                                    min="1"
+                                    max="100"
+                                    step="0.01"
+                                    onchange={handleHraPctChange}>
+                                </lightning-input>
+                            </div>
+                        </div>
+
+                        <!-- Section 3: Full 360 Annexure Table -->
+                        <div class="section-divider slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                            <span class="section-title-tag"><lightning-icon icon-name="utility:table" size="xx-small"></lightning-icon> 3. Comprehensive Salary Annexure Breakdown</span>
+                            <span class="slds-badge slds-badge_inverse" style="background:#2e844a;">Zero Discrepancy Balance Guaranteed</span>
+                        </div>
+
+                        <table class="slds-table slds-table_cell-buffer slds-table_bordered table-annexure">
+                            <thead>
+                                <tr class="slds-line-height_reset table-header-navy">
+                                    <th scope="col" style="width: 50%;">PARTICULARS (SALARY COMPONENTS)</th>
+                                    <th scope="col" style="width: 25%; text-align: right;">MONTHLY BREAK-UP (₹)</th>
+                                    <th scope="col" style="width: 25%; text-align: right;">ANNUAL BREAK-UP (₹)</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <!-- PART A: EARNINGS -->
+                                <tr class="row-section-heading">
+                                    <td colspan="3">PART A: GROSS SALARY ALLOWANCES (EARNINGS)</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <strong>Basic Pay PF &amp; Retirement Benefits</strong>
+                                        <lightning-input type="checkbox" label="Manual Override" checked={modalData.isBasicManual} onchange={handleToggleBasicManual} class="slds-m-left_small inline-chk"></lightning-input>
+                                    </td>
+                                    <td style="text-align: right;">
+                                        <template if:true={modalData.isBasicManual}>
+                                            <lightning-input type="number" value={modalData.basicMonthly} onchange={handleManualBasicChange} variant="label-hidden" class="input-inline-mini"></lightning-input>
+                                        </template>
+                                        <template if:false={modalData.isBasicManual}>
+                                            ₹{dispBasicMonthly}
+                                        </template>
+                                    </td>
+                                    <td style="text-align: right; font-weight: 600;">₹{dispBasicAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <strong>House Rent Allowance (HRA)</strong>
+                                        <lightning-input type="checkbox" label="Manual Override" checked={modalData.isHraManual} onchange={handleToggleHraManual} class="slds-m-left_small inline-chk"></lightning-input>
+                                    </td>
+                                    <td style="text-align: right;">
+                                        <template if:true={modalData.isHraManual}>
+                                            <lightning-input type="number" value={modalData.hraMonthly} onchange={handleManualHraChange} variant="label-hidden" class="input-inline-mini"></lightning-input>
+                                        </template>
+                                        <template if:false={modalData.isHraManual}>
+                                            ₹{dispHraMonthly}
+                                        </template>
+                                    </td>
+                                    <td style="text-align: right; font-weight: 600;">₹{dispHraAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <strong>Other Basic Pay / Conveyance</strong>
+                                        <span class="slds-text-body_small slds-text-color_weak slds-m-left_x-small">(Custom Allowance)</span>
+                                    </td>
+                                    <td style="text-align: right;">
+                                        <lightning-input type="number" value={modalData.otherMonthly} onchange={handleOtherChange} variant="label-hidden" class="input-inline-mini"></lightning-input>
+                                    </td>
+                                    <td style="text-align: right; font-weight: 600;">₹{dispOtherAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <strong>Bucket Allowance</strong>
+                                        <span class="slds-badge slds-badge_lightest slds-m-left_x-small slds-text-color_success">Auto-Balances Difference</span>
+                                    </td>
+                                    <td style="text-align: right; font-weight: 700; color: #2e844a;">₹{dispBucketMonthly}</td>
+                                    <td style="text-align: right; font-weight: 700; color: #2e844a;">₹{dispBucketAnnual}</td>
+                                </tr>
+                                <tr class="row-subtotal">
+                                    <td><strong>Gross Salary Per Annum / Month (A)</strong></td>
+                                    <td style="text-align: right; font-weight: 700;">₹{dispGrossMonthly}</td>
+                                    <td style="text-align: right; font-weight: 700;">₹{dispGrossAnnual}</td>
+                                </tr>
+
+                                <!-- PART B: DEDUCTIONS -->
+                                <tr class="row-section-heading">
+                                    <td colspan="3">PART B: EMPLOYEE STATUTORY DEDUCTIONS</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <strong>EPF - Employee Contribution @ 12%</strong>
+                                        <span class="slds-badge slds-badge_lightest slds-m-left_x-small" title="Active Statutory PF Ceiling">Ceiling: ₹{displayPfCeiling}</span>
+                                        <lightning-input type="checkbox" label="Unrestricted (Full Basic)" checked={modalData.isUnrestrictedPf} onchange={handleToggleUnrestrictedPf} class="slds-m-left_small inline-chk"></lightning-input>
+                                    </td>
+                                    <td style="text-align: right;">₹{dispPfEmpMonthly}</td>
+                                    <td style="text-align: right;">₹{dispPfEmpAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <strong>ESI - Employee Contribution @ 0.75%</strong>
+                                        <span class="slds-text-body_small slds-text-color_weak slds-m-left_x-small">(Threshold: Gross &le; ₹21,000)</span>
+                                    </td>
+                                    <td style="text-align: right;">₹{dispEsiEmpMonthly}</td>
+                                    <td style="text-align: right;">₹{dispEsiEmpAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Professional Tax (PT)</strong> <span class="slds-text-body_small slds-text-color_weak">(Tamil Nadu Slab)</span></td>
+                                    <td style="text-align: right;">₹{dispPtMonthly}</td>
+                                    <td style="text-align: right;">₹{dispPtAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Projected Monthly TDS</strong> <span class="slds-text-body_small slds-text-color_weak">(Section 115BAC Dynamic)</span></td>
+                                    <td style="text-align: right; color: #ea001e;">₹{dispTdsMonthly}</td>
+                                    <td style="text-align: right; color: #ea001e;">₹{dispTdsAnnual}</td>
+                                </tr>
+                                <tr class="row-subtotal">
+                                    <td><strong>Total Deductions (B)</strong></td>
+                                    <td style="text-align: right; font-weight: 700;">₹{dispTotalDeductionsMonthly}</td>
+                                    <td style="text-align: right; font-weight: 700;">₹{dispTotalDeductionsAnnual}</td>
+                                </tr>
+                                <tr class="row-net-pay">
+                                    <td><strong>NET SALARY IN-HAND (Take Home Pay: A - B)</strong></td>
+                                    <td style="text-align: right; font-weight: 800; font-size: 14px; color: #2e844a;">₹{dispNetMonthly}</td>
+                                    <td style="text-align: right; font-weight: 800; font-size: 14px; color: #2e844a;">₹{dispNetAnnual}</td>
+                                </tr>
+
+                                <!-- PART C: EMPLOYER CONTRIBUTIONS -->
+                                <tr class="row-section-heading">
+                                    <td colspan="3">PART C: EMPLOYER COMPANY CONTRIBUTIONS (CTC COMPONENTS)</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>PF Employer (3.67% EPF + 8.33% EPS + 0.5% Admin + 0.5% EDLI)</strong></td>
+                                    <td style="text-align: right;">₹{dispPfErMonthly}</td>
+                                    <td style="text-align: right;">₹{dispPfErAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>ESI - Employer Contribution @ 3.25%</strong></td>
+                                    <td style="text-align: right;">₹{dispEsiErMonthly}</td>
+                                    <td style="text-align: right;">₹{dispEsiErAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Health Policy Insurance Premium (Annual)</strong></td>
+                                    <td style="text-align: right;">
+                                        <lightning-input type="number" value={modalData.healthAnnual} onchange={handleHealthChange} variant="label-hidden" class="input-inline-mini"></lightning-input>
+                                    </td>
+                                    <td style="text-align: right; font-weight: 600;">₹{dispHealthAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td>
+                                        <strong>Gratuity Contribution</strong>
+                                        <lightning-input type="checkbox" label="4.81% of Basic" checked={modalData.isGratuity} onchange={handleToggleGratuity} class="slds-m-left_small inline-chk"></lightning-input>
+                                    </td>
+                                    <td style="text-align: right;">₹{dispGratuityMonthly}</td>
+                                    <td style="text-align: right;">₹{dispGratuityAnnual}</td>
+                                </tr>
+                                <tr class="row-subtotal">
+                                    <td><strong>Total Company Contribution (C)</strong></td>
+                                    <td style="text-align: right; font-weight: 700;">₹{dispTotalCompanyMonthly}</td>
+                                    <td style="text-align: right; font-weight: 700;">₹{dispTotalCompanyAnnual}</td>
+                                </tr>
+
+                                <!-- PART D: VARIABLE & CTC -->
+                                <tr class="row-section-heading">
+                                    <td colspan="3">PART D: VARIABLE PERFORMANCE PAY &amp; FINAL COST TO COMPANY (CTC)</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Annual Variable Pay / Performance Incentive</strong></td>
+                                    <td style="text-align: right;">
+                                        <lightning-input type="number" value={modalData.variableAnnual} onchange={handleVariableChange} variant="label-hidden" class="input-inline-mini"></lightning-input>
+                                    </td>
+                                    <td style="text-align: right; font-weight: 600;">₹{dispVariableAnnual}</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Variable Pay Payout Frequency (FY Apr–Mar)</strong></td>
+                                    <td colspan="2">
+                                        <lightning-combobox
+                                            label="Variable Pay Frequency"
+                                            variant="label-hidden"
+                                            value={modalData.variableFrequency}
+                                            options={variableFrequencyOptions}
+                                            onchange={handleVariableFrequencyChange}>
+                                        </lightning-combobox>
+                                    </td>
+                                </tr>
+                                <tr class="row-grand-total">
+                                    <td><strong>TOTAL COST TO COMPANY - CTC (A + C + D)</strong></td>
+                                    <td style="text-align: right; font-weight: 800; font-size: 15px; color: #032d60;">₹{dispCtcMonthly}</td>
+                                    <td style="text-align: right; font-weight: 800; font-size: 15px; color: #032d60;">₹{dispCtcAnnual}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+
+                        <!-- Reason / Performance Remarks -->
+                        <div class="slds-m-top_medium">
+                            <lightning-textarea
+                                label="Reason for Revision &amp; Performance Remarks *"
+                                value={modalData.reason}
+                                onchange={handleReasonChange}
+                                placeholder="e.g. FY 2026-27 Annual appraisal cycle. Exceeds expectations rating. Approved by Management.">
+                            </lightning-textarea>
+                        </div>
+
+                    </div>
+
+                    <!-- Footer -->
+                    <footer class="slds-modal__footer slds-grid slds-grid_align-spread slds-grid_vertical-align-center">
+                        <div class="slds-grid slds-grid_vertical-align-center">
+                            <lightning-input 
+                                type="checkbox" 
+                                label="Activate Immediately (Management Pre-Approved)" 
+                                checked={modalData.activateImmediately} 
+                                onchange={handleToggleActivateImmediately}
+                                class="slds-m-right_small">
+                            </lightning-input>
+                            <span class="slds-text-body_small slds-text-color_weak">
+                                <lightning-icon icon-name="utility:info" size="xx-small"></lightning-icon>
+                                {approvalNoticeText}
+                            </span>
+                        </div>
+                        <div>
+                            <lightning-button label="Cancel" onclick={handleCloseReviseModal} class="slds-m-right_x-small"></lightning-button>
+                            <lightning-button variant="brand" label={saveButtonLabel} icon-name="utility:save" onclick={handleSaveRevision} disabled={isSaving}></lightning-button>
+                        </div>
+                    </footer>
+
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+        <!-- EPS / Pension Opt-Out Configuration Modal -->
+        <template if:true={isEpsModalOpen}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseEpsModal}>
+                            <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium">EPFO Pension (EPS-1995) Rule — {selectedEmployee.name}</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                            <p class="slds-text-body_small">
+                                <strong>EPFO Statutory Rule:</strong> When EPS is opted out or excluded (Age 58+ or post-Sep 2014 new entrant above active PF ceiling without prior EPS), <strong>0%</strong> goes to Pension (EPS) and <strong>all 12% of Employer contribution</strong> goes to EPF Account 1. Monthly Net Pay and CTC remain unchanged.
+                            </p>
+                        </div>
+                        <lightning-input
+                            type="checkbox"
+                            label="EPS Opt-Out / Exclude from Pension Fund (Route 100% Employer PF to EPF Account)"
+                            checked={epsFormOptOut}
+                            onchange={handleEpsOptOutToggle}
+                            class="slds-m-bottom_small">
+                        </lightning-input>
+                        <lightning-input
+                            type="checkbox"
+                            label="Prior EPS-1995 Member (Joined EPFO prior to 01-Sep-2014 / Existing EPS UAN)"
+                            checked={epsFormPriorMember}
+                            onchange={handlePriorEpsToggle}>
+                        </lightning-input>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={handleCloseEpsModal} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button variant="brand" label="Save EPS Preference" onclick={handleSaveEpsPreference} disabled={isSaving}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+    </div>
+</template>

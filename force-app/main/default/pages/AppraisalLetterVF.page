@@ -1,0 +1,293 @@
+<apex:page renderAs="pdf" applyHtmlTag="false" showHeader="false" sidebar="false"
+           controller="AppraisalLetterController" docType="html-5.0">
+<html>
+<head>
+    <style type="text/css">
+        @page {
+            size: A4;
+            margin: 1.2in 1in 1in 1in;
+            @top-left { content: element(header); }
+            @bottom-center { content: element(footer); }
+        }
+        body {
+            font-family: Arial, "Helvetica Neue", sans-serif;
+            font-size: 11pt;
+            line-height: 1.5;
+            color: #1a1a1a;
+        }
+        .pdf-header {
+            position: running(header);
+            text-align: left;
+            height: 80px;
+        }
+        .pdf-footer {
+            position: running(footer);
+            text-align: center;
+            font-size: 9pt;
+            color: #666;
+            padding-top: 10px;
+        }
+        .page-break {
+            page-break-after: always;
+        }
+        p {
+            margin: 0 0 12px 0;
+            text-align: justify;
+            line-height: 1.6;
+        }
+        .font-bold {
+            font-weight: bold;
+        }
+        .text-right {
+            text-align: right;
+        }
+        .text-center {
+            text-align: center;
+        }
+        .signature-block {
+            margin-top: 40px;
+        }
+        .annexure-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 15px 0;
+            font-size: 10pt;
+        }
+        .annexure-table th, .annexure-table td {
+            border: 1px solid #333;
+            padding: 6px 8px;
+        }
+        .annexure-table th {
+            background-color: #f2f2f2;
+            font-weight: bold;
+            text-align: left;
+        }
+        .annexure-table th.amount-col, .annexure-table td.amount-col {
+            text-align: right;
+        }
+        .annexure-table tr.subtotal-row {
+            background-color: #fafafa;
+            font-weight: bold;
+        }
+        .annexure-table tr.highlight-row {
+            background-color: #f0f7ff;
+            font-weight: bold;
+        }
+        .notes-list {
+            margin-top: 15px;
+            font-size: 9.5pt;
+            line-height: 1.5;
+        }
+        .notes-list li {
+            margin-bottom: 6px;
+            text-align: justify;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Header Logo -->
+    <div class="pdf-header">
+        <img src="{!URLFOR($Resource.QbayLogo)}" style="height: 65px;" />
+    </div>
+
+    <!-- Footer -->
+    <div class="pdf-footer">
+        This is a Computer-generated letter and does not require Signature
+    </div>
+
+    <!-- ================= PAGE 1: APPRAISAL & REVISED CTC NOTICE ================= -->
+    <div class="page-content">
+        <p class="text-right">{!formattedEffectiveDate}</p>
+
+        <p class="font-bold">Dear {!contact.Name},</p>
+
+        <p>The compensation review(s) &amp; Performance review for the year <strong>{!financialYear}</strong> is now complete.</p>
+
+        <p>You are a great asset for the Quadrobay Family, your contribution is invaluable. Thank you for being part of the team and the trust you have in Quadrobay.</p>
+
+        <p>We have the Pleasure to inform that</p>
+
+        <ul style="margin-left: 20px; margin-bottom: 20px;">
+            <li style="margin-bottom: 10px;">
+                <apex:outputText value="{!promotionStatement}" escape="false" />
+            </li>
+        </ul>
+
+        <p class="font-bold" style="font-size: 12pt; margin-top: 25px;">Congratulations!</p>
+
+        <div class="signature-block">
+            <p>For <strong>Quadrobay Technologies Pvt Ltd</strong></p>
+            <div style="height: 50px;"></div>
+            <p class="font-bold">Authorized Signatory</p>
+        </div>
+    </div>
+
+    <div class="page-break"></div>
+
+    <!-- ================= PAGE 2: MANAGEMENT APPRECIATION ================= -->
+    <div class="page-content">
+        <p>All the assessments above culminating in your increment have been done through the performance of appraisal ratings. Inputs through performance appraisal were taken from your Team Leaders and Management. We have great pleasure in sharing your compensation plan details of your revised "Cost to Company" for the year <strong>{!financialYear}</strong> are enclosed as per Annexure A.</p>
+
+        <p>The focus was on providing transparency, speed, and consistency. The initiatives over the last couple of months have been a BIG step in that direction. Our compensation and benefit policy is designed to provide employees with incentives to excel and to promote an entrepreneurial, performance-oriented culture.</p>
+
+        <p>We look forward to your continued and enhanced contribution towards the execution of focus areas for this year. We are sure that you will continue to add value enabling the organization to achieve newer heights.</p>
+
+        <div class="signature-block" style="margin-top: 60px;">
+            <p>For <strong>Quadrobay Technologies Pvt Ltd</strong></p>
+            <div style="height: 50px;"></div>
+            <p class="font-bold">Murugadoss Narayanan &mdash; Managing Director</p>
+        </div>
+    </div>
+
+    <div class="page-break"></div>
+
+    <!-- ================= PAGE 3: ANNEXURE A (SALARY BREAKDOWN) ================= -->
+    <div class="page-content">
+        <h3 class="text-center font-bold" style="font-size: 13pt; margin-bottom: 15px;">Annexure-A</h3>
+
+        <div style="margin-bottom: 12px; font-size: 9.5pt; background-color: #f8fafc; border: 1px solid #cbd5e1; padding: 6px 12px; border-radius: 3px;">
+            <table style="width: 100%; border: none;">
+                <tr style="border: none;">
+                    <td style="border: none; padding: 2px 0;"><strong>Employee Name:</strong> {!contact.Name}</td>
+                    <td style="border: none; padding: 2px 0; text-align: right;"><strong>Employee ID:</strong> {!contact.Employee_Id__c}</td>
+                </tr>
+                <tr style="border: none;">
+                    <td style="border: none; padding: 2px 0;"><strong>Designation:</strong> {!promotedDesignation}</td>
+                    <td style="border: none; padding: 2px 0; text-align: right;"><strong>Effective Date:</strong> {!formattedEffectiveDate}</td>
+                </tr>
+            </table>
+        </div>
+
+        <table class="annexure-table">
+            <thead>
+                <tr>
+                    <th style="width: 50%;">Particulars</th>
+                    <th class="amount-col" style="width: 25%;">Monthly Salary Break-Up (Rs.)</th>
+                    <th class="amount-col" style="width: 25%;">Annual Salary Break-Up (Rs.)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>Basic Pay</td>
+                    <td class="amount-col">{!formattedBasicMonthly}</td>
+                    <td class="amount-col">{!formattedBasicAnnual}</td>
+                </tr>
+                <tr>
+                    <td>House Rent Allowance</td>
+                    <td class="amount-col">{!formattedHraMonthly}</td>
+                    <td class="amount-col">{!formattedHraAnnual}</td>
+                </tr>
+                <tr>
+                    <td>Food Allowance</td>
+                    <td class="amount-col">{!formattedFoodMonthly}</td>
+                    <td class="amount-col">{!formattedFoodAnnual}</td>
+                </tr>
+                <tr>
+                    <td>Project Allowance / Bucket Allowance</td>
+                    <td class="amount-col">{!formattedProjectMonthly}</td>
+                    <td class="amount-col">{!formattedProjectAnnual}</td>
+                </tr>
+                <tr class="subtotal-row">
+                    <td><strong>Gross Salary Per Annum / Month (A)</strong></td>
+                    <td class="amount-col"><strong>{!formattedGrossMonthly}</strong></td>
+                    <td class="amount-col"><strong>{!formattedGrossAnnual}</strong></td>
+                </tr>
+
+                <tr>
+                    <td colspan="3" style="background:#f9f9f9; font-weight:bold; font-size:9pt;">Deductions from Gross Salary</td>
+                </tr>
+                <tr>
+                    <td>EPF - Employee Contribution @12%</td>
+                    <td class="amount-col">{!formattedPfEmpMonthly}</td>
+                    <td class="amount-col">{!formattedPfEmpAnnual}</td>
+                </tr>
+                <tr>
+                    <td>ESI - Employee contribution@0.75%</td>
+                    <td class="amount-col">{!formattedEsiEmpMonthly}</td>
+                    <td class="amount-col">{!formattedEsiEmpAnnual}</td>
+                </tr>
+                <tr>
+                    <td>Professional Tax (PT)</td>
+                    <td class="amount-col">{!formattedPtMonthly}</td>
+                    <td class="amount-col">{!formattedPtAnnual}</td>
+                </tr>
+                <tr class="subtotal-row">
+                    <td><strong>Total Deduction (B)</strong></td>
+                    <td class="amount-col"><strong>{!formattedTotalDedMonthly}</strong></td>
+                    <td class="amount-col"><strong>{!formattedTotalDedAnnual}</strong></td>
+                </tr>
+                <tr class="highlight-row">
+                    <td><strong>Net Salary In Hand (A) - (B)</strong></td>
+                    <td class="amount-col"><strong>{!formattedNetMonthly}</strong></td>
+                    <td class="amount-col"><strong>{!formattedNetAnnual}</strong></td>
+                </tr>
+
+                <tr>
+                    <td colspan="3" style="background:#f9f9f9; font-weight:bold; font-size:9pt;">Employer Statutory &amp; Welfare Contributions</td>
+                </tr>
+                <tr>
+                    <td>PF Contribution Employer &amp; Admin Charges</td>
+                    <td class="amount-col">{!formattedPfErMonthly}</td>
+                    <td class="amount-col">{!formattedPfErAnnual}</td>
+                </tr>
+                <tr>
+                    <td>ESI - Employer contribution@3.25%</td>
+                    <td class="amount-col">{!formattedEsiErMonthly}</td>
+                    <td class="amount-col">{!formattedEsiErAnnual}</td>
+                </tr>
+                <tr>
+                    <td>Health Policy Insurance</td>
+                    <td class="amount-col">{!formattedHealthMonthly}</td>
+                    <td class="amount-col">{!formattedHealthAnnual}</td>
+                </tr>
+                <tr>
+                    <td>Gratuity Contribution (4.81% of Basic)</td>
+                    <td class="amount-col">{!formattedGratuityMonthly}</td>
+                    <td class="amount-col">{!formattedGratuityAnnual}</td>
+                </tr>
+                <tr class="subtotal-row">
+                    <td><strong>Total Contribution (C)</strong></td>
+                    <td class="amount-col"><strong>{!formattedTotalErMonthly}</strong></td>
+                    <td class="amount-col"><strong>{!formattedTotalErAnnual}</strong></td>
+                </tr>
+
+                <tr>
+                    <td>Variable Pay</td>
+                    <td class="amount-col">{!formattedVariableMonthly}</td>
+                    <td class="amount-col">{!formattedVariableAnnual}</td>
+                </tr>
+                <tr class="highlight-row" style="background:#eef4fc;">
+                    <td><strong>Total Cost To Company (CTC)</strong></td>
+                    <td class="amount-col" style="font-size:11pt;"><strong>{!formattedCtcMonthly}</strong></td>
+                    <td class="amount-col" style="font-size:11pt;"><strong>{!formattedCtcAnnual}</strong></td>
+                </tr>
+            </tbody>
+        </table>
+
+        <p style="font-size: 9pt; margin-top: 8px;">
+            &bull; Rounded off to the nearest rupee.<br/>
+            &bull; <strong>Confidentiality Clause:</strong> Being highly sensitive information, the same shall not be discussed or disclosed to anyone.
+        </p>
+    </div>
+
+    <div class="page-break"></div>
+
+    <!-- ================= PAGE 4: POLICY NOTES ================= -->
+    <div class="page-content">
+        <h4 class="font-bold" style="margin-bottom: 10px;">Statutory &amp; Policy Notes:</h4>
+
+        <ol class="notes-list" style="margin-left: 20px;">
+            <li>PF will be contributed by the Company to the extent of your contribution to PF and company administration charges.</li>
+            <li>Employee share of ESI @ 0.75% will be deducted from the Monthly Gross Salary if the Gross is below or equal to Rs. 21,000/-.</li>
+            <li>Professional Tax (PT) will be deducted from Monthly Gross Salary based on state statutory tax slabs.</li>
+            <li>Company will pay the variable performance pay based on organizational and individual performance.</li>
+            <li>Labour Welfare Fund (LWF) of Rs. 20/- will be deducted every year in December month's salary.</li>
+            <li>Medical Insurance for Employee will be covered based on your band.</li>
+            <li>Personal Accident Policy will be covered based on your band.</li>
+        </ol>
+    </div>
+
+</body>
+</html>
+</apex:page>

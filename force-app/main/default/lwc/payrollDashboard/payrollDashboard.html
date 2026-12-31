@@ -1,0 +1,1474 @@
+<template>
+    <div class="slds-p-around_medium payroll-card">
+        <div
+            class="slds-grid slds-grid_vertical-align-center slds-m-bottom_medium slds-p-horizontal_medium slds-p-top_medium">
+            <div class="slds-col">
+                <h1 class="slds-text-heading_large slds-m-bottom_none">
+                    <lightning-icon icon-name="standard:payroll" size="medium"
+                        class="slds-m-right_small"></lightning-icon>
+                    Payroll Management
+                </h1>
+                <p class="slds-text-body_small slds-m-top_xx-small">Manage employee earnings, deductions, structural
+                    CTC, and bank disbursements.</p>
+            </div>
+            <div class="slds-col slds-no-flex">
+                <lightning-button label="New Payroll Period" icon-name="utility:add" variant="brand-outline"
+                    onclick={handleNewPeriod}></lightning-button>
+            </div>
+        </div>
+
+        <lightning-tabset selected-tab-value="runs">
+            <!-- TAB 1: PAYROLL RUNS & PAYSLIPS -->
+            <lightning-tab label="Monthly Payroll Runs &amp; Payslips" value="runs" icon-name="standard:payroll">
+                <div class="slds-p-around_medium">
+                    <template if:true={periods}>
+                        <div class="slds-grid slds-gutters slds-wrap slds-grid_vertical-align-end slds-m-bottom_large">
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_2-of-12">
+                                <lightning-combobox name="fyFilter" label="Financial Year" value={selectedFyFilter}
+                                    options={fyFilterOptions} onchange={handleFyFilterChange}>
+                                </lightning-combobox>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_3-of-12">
+                                <lightning-combobox name="periodSelect" label="Select Payroll Period"
+                                    value={selectedPeriodId} placeholder="Select a period" options={periodOptions}
+                                    onchange={handlePeriodChange}>
+                                </lightning-combobox>
+                            </div>
+                            <div class="slds-col slds-no-flex slds-m-top_x-small">
+                                <lightning-button variant="brand" label="Run Payroll" icon-name="utility:play"
+                                    onclick={handleRunPayroll} disabled={isRunDisabled}>
+                                </lightning-button>
+                                <lightning-button variant="neutral" label="Variable Pay Review"
+                                    icon-name="utility:ribbon" onclick={handleOpenVariablePayModal}
+                                    disabled={isRunDisabled} class="slds-m-left_x-small">
+                                </lightning-button>
+                                <lightning-button variant="neutral" label="Export Payroll Summary"
+                                    icon-name="utility:table" onclick={handleExportPayrollRegister}
+                                    disabled={isRunDisabled} class="slds-m-left_x-small">
+                                </lightning-button>
+                                <lightning-button variant="neutral" label="Consolidated Export"
+                                    icon-name="utility:date_input" onclick={handleOpenConsolidatedModal}
+                                    class="slds-m-left_x-small">
+                                </lightning-button>
+                                <lightning-button variant="neutral" label="Compliance Reports"
+                                    icon-name="utility:file" onclick={handleOpenComplianceModal}
+                                    disabled={isRunDisabled} class="slds-m-left_x-small">
+                                </lightning-button>
+                                <lightning-button variant="neutral" label="Export Bank File"
+                                    icon-name="utility:download" onclick={handleOpenBankModal}
+                                    disabled={isRunDisabled} class="slds-m-left_x-small">
+                                </lightning-button>
+                                <lightning-button variant="brand-outline" label="Mark Salaries as Paid"
+                                    icon-name="utility:check" onclick={handleOpenPaidModal}
+                                    disabled={isRunDisabled} class="slds-m-left_x-small">
+                                </lightning-button>
+                                <lightning-button variant="success" label="Send Payslips & Publish to Portal"
+                                    icon-name="utility:send" onclick={handleOpenEmailModal}
+                                    disabled={isRunDisabled} class="slds-m-left_x-small">
+                                </lightning-button>
+                            </div>
+                        </div>
+
+                                            <!-- Period Status & Hold KPI Summary Cards -->
+                                            <div class="slds-grid slds-gutters slds-m-bottom_medium">
+                                                <div class="slds-col slds-size_1-of-4">
+                                                    <div
+                                                        class="slds-box slds-box_x-small slds-theme_shade slds-text-align_center">
+                                                        <span
+                                                            class="slds-text-body_small slds-text-color_weak font-semibold">Total
+                                                            Employees</span>
+                                                        <div class="slds-text-heading_medium font-bold text-dark">
+                                                            {totalCount}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div class="slds-col slds-size_1-of-4">
+                                                    <div class="slds-box slds-box_x-small slds-theme_shade slds-text-align_center"
+                                                        style="border-left: 4px solid #10b981;">
+                                                        <span
+                                                            class="slds-text-body_small slds-text-color_weak font-semibold">Eligible
+                                                            for
+                                                            Bank / Release</span>
+                                                        <div class="slds-text-heading_medium font-bold text-success">
+                                                            {eligibleSendCount}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div class="slds-col slds-size_1-of-4">
+                                                    <div class="slds-box slds-box_x-small slds-theme_shade slds-text-align_center"
+                                                        style="border-left: 4px solid #f59e0b;">
+                                                        <span
+                                                            class="slds-text-body_small slds-text-color_weak font-semibold">Salaries
+                                                            on
+                                                            Hold (Withheld)</span>
+                                                        <div class="slds-text-heading_medium font-bold text-warning">
+                                                            {heldCount}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                                <div class="slds-col slds-size_1-of-4">
+                                                    <div class="slds-box slds-box_x-small slds-theme_shade slds-text-align_center"
+                                                        style="border-left: 4px solid #3b82f6;">
+                                                        <span
+                                                            class="slds-text-body_small slds-text-color_weak font-semibold">Period
+                                                            Lifecycle Status</span>
+                                                        <div class="slds-text-heading_medium font-bold text-primary">
+                                                            {periodStatusDisplay}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <!-- Search, Filter & Pagination Controls Bar -->
+                                            <div
+                                                class="slds-grid slds-grid_vertical-align-center slds-grid_align-spread slds-m-bottom_small filter-toolbar slds-p-around_x-small slds-box slds-box_x-small">
+                                                <div
+                                                    class="slds-grid slds-grid_vertical-align-center slds-gutters_small slds-size_7-of-12">
+                                                    <div class="slds-col slds-size_2-of-3">
+                                                        <lightning-input type="search" variant="label-hidden"
+                                                            placeholder="Search by Employee Name, ID, Department, PAN..."
+                                                            value={searchKey} onchange={handleSearchChange}>
+                                                        </lightning-input>
+                                                    </div>
+                                                    <div class="slds-col slds-size_1-of-3">
+                                                        <lightning-combobox variant="label-hidden" value={statusFilter}
+                                                            options={statusFilterOptions}
+                                                            onchange={handleStatusFilterChange}>
+                                                        </lightning-combobox>
+                                                    </div>
+                                                </div>
+
+                                                <div
+                                                    class="slds-grid slds-grid_vertical-align-center slds-gutters_x-small">
+                                                    <div class="slds-col">
+                                                        <lightning-combobox variant="label-hidden" value={pageSize}
+                                                            options={pageSizeOptions} onchange={handlePageSizeChange}
+                                                            class="page-size-select">
+                                                        </lightning-combobox>
+                                                    </div>
+                                                    <div
+                                                        class="slds-col slds-text-body_small slds-text-color_weak slds-m-horizontal_x-small">
+                                                        <strong>{paginationRangeDisplay}</strong>
+                                                    </div>
+                                                    <div class="slds-col slds-button-group" role="group">
+                                                        <lightning-button-icon icon-name="utility:chevronleft"
+                                                            variant="border-filled" size="small"
+                                                            onclick={handlePrevPage} disabled={isFirstPage}
+                                                            title="Previous Page">
+                                                        </lightning-button-icon>
+                                                        <lightning-button-icon icon-name="utility:chevronright"
+                                                            variant="border-filled" size="small"
+                                                            onclick={handleNextPage} disabled={isLastPage}
+                                                            title="Next Page">
+                                                        </lightning-button-icon>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="table-wrapper slds-is-relative">
+                                                <template if:true={isLoading}>
+                                                    <lightning-spinner alt-text="Processing..."
+                                                        size="medium"></lightning-spinner>
+                                                </template>
+
+                                                <template if:true={payslips}>
+                                                    <table class="custom-table slds-no-row-hover">
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Types</th>
+                                                                <th>Gender</th>
+                                                                <th class="sticky-col">Name of the Employee</th>
+                                                                <th>Direct\Indirect</th>
+                                                                <th>Location</th>
+                                                                <th>PAN</th>
+                                                                <th>Section for TDS</th>
+                                                                <th>Bank Account Details</th>
+                                                                <th>IFSC</th>
+                                                                <th>ESIC Account Number</th>
+                                                                <th>PF Account Number</th>
+                                                                <th>DOB</th>
+                                                                <th>Age</th>
+                                                                <th>Emp ID</th>
+                                                                <th>Father Name</th>
+                                                                <th>Department</th>
+                                                                <th>Designation</th>
+                                                                <th>DOJ</th>
+                                                                <th>Exit Date</th>
+                                                                <th>Band</th>
+                                                                <th>No of Days</th>
+
+                                                                <!-- Standard Section -->
+                                                                <th class="col-std header-std">Salary</th>
+                                                                <th class="col-std header-std">Basic Pay</th>
+                                                                <th class="col-std header-std">HRA</th>
+                                                                <th class="col-std header-std">Conveyance Allowance</th>
+                                                                <th class="col-std header-std">Other Allowance/Bucket
+                                                                </th>
+                                                                <th class="col-std header-std">Variable Pay</th>
+                                                                <th class="col-std header-std">Total</th>
+
+                                                                <!-- Actual Section -->
+                                                                <th class="col-act header-act">Payable days</th>
+                                                                <th class="col-act header-act">Salary</th>
+                                                                <th class="col-act header-act">Basic Pay</th>
+                                                                <th class="col-act header-act">HRA</th>
+                                                                <th class="col-act header-act">Conveyance</th>
+                                                                <th class="col-act header-act">Bucket Allowances</th>
+                                                                <th class="col-act header-act">Variable pay</th>
+                                                                <th class="col-act header-act">Holiday Pay</th>
+                                                                <th class="col-act header-act">Salary Arrears</th>
+                                                                <th class="col-act header-act">Bonus / Incentive</th>
+                                                                <th class="col-act header-act font-bold">Total Gross (A)
+                                                                </th>
+                                                                <th class="col-act header-act">Basic calculation as per
+                                                                    PF</th>
+                                                                <th class="col-act header-act">Basic used for PF
+                                                                    calculation
+                                                                </th>
+                                                                <th class="col-act header-act">PF Employer @ 12%</th>
+                                                                <th class="col-act header-act">PF Admin(0.5%) & DLI</th>
+                                                                <th class="col-act header-act">ESI eligibility</th>
+                                                                <th class="col-act header-act">ESIC Employer @ 3.25%
+                                                                </th>
+                                                                <th class="col-act header-act">CTC</th>
+                                                                <th class="col-act header-act">ESIC Employee @ 0.75%
+                                                                </th>
+                                                                <th class="col-act header-act">PF Employee @ 12%</th>
+                                                                <th class="col-act header-act">Voluntary PF</th>
+                                                                <th class="col-act header-act">TDS</th>
+                                                                <th class="col-act header-act">Professional Tax</th>
+                                                                <th class="col-act header-act">LWF</th>
+                                                                <th class="col-act header-act">Loan & Advance</th>
+                                                                <th class="col-act header-act font-bold">Total
+                                                                    Deductions (B)
+                                                                </th>
+                                                                <th class="col-act header-act font-bold">Hold Salary
+                                                                </th>
+                                                                <th class="col-act header-act font-bold">Net Pay</th>
+                                                                <th>PF Applicable</th>
+                                                                <th>ESI Applicable</th>
+                                                                <th>Email Status</th>
+                                                                <th>Release Status</th>
+                                                                <th>Status</th>
+                                                                <th class="sticky-col-right">Action</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <template for:each={pagedPayslips} for:item="ps">
+                                                                <tr key={ps.Id}>
+                                                                    <td>{ps.SalaryType}</td>
+                                                                    <td>{ps.Gender}</td>
+                                                                    <td class="sticky-col">
+                                                                        <strong>{ps.EmployeeName}</strong>
+                                                                        <template if:true={ps.isNoticePeriod}>
+                                                                            <span
+                                                                                class="slds-badge slds-theme_warning slds-m-left_xx-small text-xs font-semibold"
+                                                                                title="Notice Period Active">
+                                                                                Relieving: {ps.exitDateDisplay}
+                                                                            </span>
+                                                                        </template>
+                                                                    </td>
+                                                                    <td>{ps.DirectIndirect}</td>
+                                                                    <td>{ps.Location}</td>
+                                                                    <td>{ps.PAN}</td>
+                                                                    <td>{ps.TDSSection}</td>
+                                                                    <td>{ps.BankAccount}</td>
+                                                                    <td>{ps.IFSC}</td>
+                                                                    <td>{ps.ESIC}</td>
+                                                                    <td>{ps.PF}</td>
+                                                                    <td><lightning-formatted-date-time
+                                                                            value={ps.DOB}></lightning-formatted-date-time>
+                                                                    </td>
+                                                                    <td>{ps.Age}</td>
+                                                                    <td>{ps.EmpID}</td>
+                                                                    <td>{ps.FatherName}</td>
+                                                                    <td>{ps.Department}</td>
+                                                                    <td>{ps.Designation}</td>
+                                                                    <td><lightning-formatted-date-time
+                                                                            value={ps.DOJ}></lightning-formatted-date-time>
+                                                                    </td>
+                                                                    <td><lightning-formatted-date-time
+                                                                            value={ps.ExitDate}></lightning-formatted-date-time>
+                                                                    </td>
+                                                                    <td>{ps.Band}</td>
+                                                                    <td>{ps.Total_Days_in_Month__c}</td>
+
+                                                                    <!-- Standard Section Values -->
+                                                                    <td class="col-std"><lightning-formatted-number
+                                                                            value={ps.stdGross} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-std"><lightning-formatted-number
+                                                                            value={ps.stdBasic} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-std"><lightning-formatted-number
+                                                                            value={ps.stdHRA} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-std"><lightning-formatted-number
+                                                                            value={ps.stdConveyance}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-std"><lightning-formatted-number
+                                                                            value={ps.stdBucket} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-std"><lightning-formatted-number
+                                                                            value={ps.stdVariable}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-std font-bold">
+                                                                        <lightning-formatted-number value={ps.stdTotal}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+
+                                                                    <!-- Actual Section Values -->
+                                                                    <td class="col-act">{ps.Worked_Days__c}</td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.Standard_Gross_Salary__c}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.Basic_Pay__c}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.HRA__c} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.Conveyance_Allowance__c}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.Bucket_Allowance__c}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.Variable_Pay_Earned__c}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.holidayPay}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act">
+                                                                        <lightning-formatted-number
+                                                                            value={ps.salaryArrears}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                        <template if:true={ps.arrearsRemarks}>
+                                                                            <lightning-helptext
+                                                                                content={ps.arrearsRemarks}></lightning-helptext>
+                                                                        </template>
+                                                                    </td>
+                                                                    <td class="col-act">
+                                                                        <lightning-formatted-number
+                                                                            value={ps.adhocBonus}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                        <template if:true={ps.adhocRemarks}>
+                                                                            <lightning-helptext
+                                                                                content={ps.adhocRemarks}></lightning-helptext>
+                                                                        </template>
+                                                                    </td>
+                                                                    <td class="col-act font-bold">
+                                                                        <lightning-formatted-number
+                                                                            value={ps.actualTotal}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.pfBase} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.pfCappedBase}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.pfEmployer}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.pfAdminDLI}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act">{ps.esiEligibility}</td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.esicEmployer}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act font-bold">
+                                                                        <lightning-formatted-number value={ps.dashCTC}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.esicEmployee}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.pfEmployee}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.vpf} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.tds} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.pt} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.lwf} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act"><lightning-formatted-number
+                                                                            value={ps.loan} format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act font-bold">
+                                                                        <lightning-formatted-number value={ps.totalB}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                    </td>
+                                                                    <td class="col-act">
+                                                                        <template if:true={ps.isSalaryHeld}>
+                                                                            <span
+                                                                                class="slds-badge slds-theme_warning font-bold"
+                                                                                title={ps.holdReason}>FULL HELD</span>
+                                                                            <div class="slds-text-body_small slds-text-color_weak"
+                                                                                style="font-size: 10px;">{ps.holdReason}
+                                                                            </div>
+                                                                        </template>
+                                                                        <template if:false={ps.isSalaryHeld}>
+                                                                            <template if:true={ps.isPartialHold}>
+                                                                                <div
+                                                                                    class="font-bold slds-text-color_error">
+                                                                                    <lightning-formatted-number
+                                                                                        value={ps.holdSalaryAmount}
+                                                                                        format-style="currency"
+                                                                                        currency-code="INR"></lightning-formatted-number>
+                                                                                </div>
+                                                                                <div>
+                                                                                    <span
+                                                                                        class={ps.settlementBadgeClass}
+                                                                                        style="font-size: 9px; padding: 1px 5px;"
+                                                                                        title={ps.holdReason}>{ps.settlementStatus}</span>
+                                                                                </div>
+                                                                                <template if:true={ps.isSettled}>
+                                                                                    <div class="slds-text-body_small slds-text-color_weak"
+                                                                                        style="font-size: 9px;"
+                                                                                        title={ps.settlementRemarks}>
+                                                                                        Rel: ₹{ps.releasedAmount} | Ret:
+                                                                                        ₹{ps.retainedAmount}
+                                                                                    </div>
+                                                                                </template>
+                                                                            </template>
+                                                                            <template if:false={ps.isPartialHold}>
+                                                                                <lightning-formatted-number
+                                                                                    value={ps.holdSalary}
+                                                                                    format-style="currency"
+                                                                                    currency-code="INR"></lightning-formatted-number>
+                                                                            </template>
+                                                                        </template>
+                                                                        <template if:true={ps.hasHeldSalaryRelease}>
+                                                                            <div class="slds-text-color_success font-semibold"
+                                                                                style="font-size: 10px; margin-top: 2px;"
+                                                                                title="Prior period held salary released and credited into this month's net pay">
+                                                                                + ₹{ps.heldSalaryRelease} (Rel Credit)
+                                                                            </div>
+                                                                        </template>
+                                                                    </td>
+                                                                    <td class="col-act font-bold">
+                                                                        <lightning-formatted-number value={ps.netPay}
+                                                                            format-style="currency"
+                                                                            currency-code="INR"></lightning-formatted-number>
+                                                                        <template if:true={ps.hasReimbursement}>
+                                                                            <div class="slds-text-color_success font-semibold"
+                                                                                style="font-size: 10px;"
+                                                                                title={ps.adhocRemarks}>
+                                                                                + ₹{ps.reimbursementAmount} (Reimb)
+                                                                            </div>
+                                                                        </template>
+                                                                    </td>
+                                                                    <td>
+                                                                        <div>{ps.pfApplicable}</div>
+                                                                        <template if:true={ps.epsExcluded}>
+                                                                            <div class="slds-text-color_weak"
+                                                                                style="font-size: 10px;"
+                                                                                title={ps.epsStatusReason}>
+                                                                                EPS Exempt (12% EPF)
+                                                                            </div>
+                                                                        </template>
+                                                                    </td>
+                                                                    <td>{ps.esiApplicable}</td>
+                                                                    <td>
+                                                                        <span
+                                                                            class={ps.emailBadgeClass}>{ps.emailStatus}</span>
+                                                                        <template if:true={ps.emailError}>
+                                                                            <lightning-helptext content={ps.emailError}
+                                                                                class="slds-m-left_xx-small"></lightning-helptext>
+                                                                        </template>
+                                                                    </td>
+                                                                    <td>
+                                                                        <span
+                                                                            class={ps.releaseBadgeClass}>{ps.releaseStatusDisplay}</span>
+                                                                    </td>
+                                                                    <td>{ps.payrollStatus}</td>
+                                                                    <td class="sticky-col-right">
+                                                                        <div class="action-buttons-cell">
+                                                                            <lightning-button-icon
+                                                                                icon-name="utility:preview"
+                                                                                variant="border-filled" size="small"
+                                                                                title="View Payslip PDF" data-id={ps.Id}
+                                                                                onclick={handleViewPayslip}>
+                                                                            </lightning-button-icon>
+                                                                            <template if:true={ps.canEditAdhoc}>
+                                                                                <lightning-button-icon
+                                                                                    icon-name="utility:add"
+                                                                                    variant="border-filled" size="small"
+                                                                                    title="Add / Manage Bonus &amp; Reimbursements"
+                                                                                    data-id={ps.Id}
+                                                                                    onclick={handleOpenAdhocModal}
+                                                                                    class="slds-m-left_xx-small">
+                                                                                </lightning-button-icon>
+                                                                            </template>
+                                                                            <template if:true={ps.isSalaryHeld}>
+                                                                                <lightning-button-icon
+                                                                                    icon-name="utility:play"
+                                                                                    variant="brand" size="small"
+                                                                                    title="Release / Unhold Salary"
+                                                                                    data-id={ps.Id}
+                                                                                    data-name={ps.EmployeeName}
+                                                                                    onclick={handleOpenUnholdModal}
+                                                                                    class="slds-m-left_xx-small">
+                                                                                </lightning-button-icon>
+                                                                            </template>
+                                                                            <template if:false={ps.isSalaryHeld}>
+                                                                                <template
+                                                                                    if:true={ps.canEditPartialHold}>
+                                                                                    <lightning-button-icon
+                                                                                        icon-name="utility:edit"
+                                                                                        variant="border-filled"
+                                                                                        size="small"
+                                                                                        title="Edit or Clear Partial Hold"
+                                                                                        data-id={ps.Id}
+                                                                                        data-name={ps.EmployeeName}
+                                                                                        data-edit="true"
+                                                                                        onclick={handleOpenHoldModal}
+                                                                                        class="slds-m-left_xx-small">
+                                                                                    </lightning-button-icon>
+                                                                                </template>
+                                                                                <template if:true={ps.canSettleHold}>
+                                                                                    <lightning-button-icon
+                                                                                        icon-name="utility:money"
+                                                                                        variant="brand" size="small"
+                                                                                        title="Settle Partial Hold (Release / Retain Amount)"
+                                                                                        data-id={ps.Id}
+                                                                                        data-name={ps.EmployeeName}
+                                                                                        onclick={handleOpenSettleModal}
+                                                                                        class="slds-m-left_xx-small">
+                                                                                    </lightning-button-icon>
+                                                                                </template>
+                                                                                <template if:false={ps.isPartialHold}>
+                                                                                    <lightning-button-icon
+                                                                                        icon-name="utility:pause"
+                                                                                        variant="border-filled"
+                                                                                        size="small"
+                                                                                        title="Hold Salary Payout"
+                                                                                        data-id={ps.Id}
+                                                                                        data-name={ps.EmployeeName}
+                                                                                        onclick={handleOpenHoldModal}
+                                                                                        class="slds-m-left_xx-small">
+                                                                                    </lightning-button-icon>
+                                                                                </template>
+                                                                            </template>
+                                                                            <lightning-button-icon
+                                                                                icon-name="utility:email"
+                                                                                variant="border-filled" size="small"
+                                                                                title={ps.sendEmailTitle}
+                                                                                disabled={ps.isSalaryHeld}
+                                                                                data-id={ps.Id}
+                                                                                onclick={handleResendSingleEmail}
+                                                                                class="slds-m-left_xx-small">
+                                                                            </lightning-button-icon>
+                                                                        </div>
+                                                                    </td>
+                                                                </tr>
+                                                            </template>
+                                                        </tbody>
+                                                    </table>
+                                                </template>
+                                            </div>
+
+                                            <!-- Bottom Pagination Bar -->
+                                            <div
+                                                class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-m-top_x-small slds-p-horizontal_small slds-p-vertical_xx-small bottom-pagination-bar">
+                                                <div class="slds-text-body_small slds-text-color_weak">
+                                                    Showing <strong>{paginationRangeDisplay}</strong> of
+                                                    <strong>{totalFilteredRecords}</strong> employees
+                                                </div>
+                                                <div
+                                                    class="slds-grid slds-grid_vertical-align-center slds-gutters_x-small">
+                                                    <div class="slds-col slds-button-group" role="group">
+                                                        <lightning-button-icon icon-name="utility:chevronleft"
+                                                            variant="border-filled" size="small"
+                                                            onclick={handlePrevPage} disabled={isFirstPage}
+                                                            title="Previous Page">
+                                                        </lightning-button-icon>
+                                                        <lightning-button-icon icon-name="utility:chevronright"
+                                                            variant="border-filled" size="small"
+                                                            onclick={handleNextPage} disabled={isLastPage}
+                                                            title="Next Page">
+                                                        </lightning-button-icon>
+                                                    </div>
+                                                </div>
+                                            </div>
+                    </template>
+                </div>
+
+                <!-- Mark Salaries as Paid Modal -->
+                <template if:true={showPaidModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_info">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleClosePaidModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Mark Salaries as Paid</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <p class="slds-text-body_regular slds-m-bottom_medium">
+                                    Confirm that bank disbursements have been processed and funds are credited to
+                                    employee bank accounts.
+                                </p>
+                                <div class="slds-box slds-theme_shade">
+                                    <ul class="slds-list_dotted slds-text-body_small">
+                                        <li>Eligible Records to Mark as Paid: <strong>{eligibleSendCount}</strong></li>
+                                        <template if:true={heldCount}>
+                                            <li class="slds-text-color_warning font-bold">Salaries on Hold (Will Remain
+                                                Held): <strong>{heldCount}</strong></li>
+                                        </template>
+                                        <li>All non-held employee records will be marked as <strong>Paid</strong>.</li>
+                                        <li>Period Lifecycle Status will update to <strong>Paid</strong>.</li>
+                                        <li>You can subsequently click <em>"Send Payslips &amp; Publish to Portal"</em>
+                                            to dispatch official payslips.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Cancel" onclick={handleClosePaidModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="brand" label="Confirm &amp; Mark as Paid"
+                                    icon-name="utility:check" onclick={handleConfirmMarkAsPaid}
+                                    disabled={isMarkingPaid}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Batch Email & Portal Release Modal -->
+                <template if:true={showEmailModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseEmailModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Send Payslips &amp; Publish to Portal</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <p class="slds-text-body_regular slds-m-bottom_medium">
+                                    You are about to release this payroll period. This action publishes payslips to the
+                                    Employee Portal and dispatches official PDF emails to all eligible employees.
+                                </p>
+                                <div class="slds-box slds-theme_shade">
+                                    <ul class="slds-list_dotted slds-text-body_small">
+                                        <li>Eligible Payslips to Release &amp; Email:
+                                            <strong>{eligibleSendCount}</strong>
+                                        </li>
+                                        <template if:true={heldCount}>
+                                            <li class="slds-text-color_warning font-bold">Salaries on Hold (Will Be
+                                                Skipped): <strong>{heldCount}</strong></li>
+                                        </template>
+                                        <li>Official PDF attachment:
+                                            <strong>Payslip_&lt;Month&gt;_&lt;Year&gt;.pdf</strong>
+                                        </li>
+                                        <li>Period Lifecycle Status will be stamped as <strong>Released</strong>.</li>
+                                    </ul>
+                                </div>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Cancel" onclick={handleCloseEmailModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="success" label="Confirm &amp; Release All"
+                                    icon-name="utility:send" onclick={handleConfirmSendBatchEmails}
+                                    disabled={isSendingBatchEmail}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Hold Salary Modal -->
+                <template if:true={showHoldModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_warning slds-theme_alert-texture">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseHoldModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Hold Salary Payout</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <p class="slds-m-bottom_small">
+                                    Configure salary withholding for <strong>{selectedEmployeeName}</strong>.
+                                </p>
+
+                                <!-- Hold Mode Radio Group (hidden when editing existing partial hold) -->
+                                <template if:false={isEditingPartialHold}>
+                                    <lightning-radio-group name="holdTypeGroup" label="Select Hold Type"
+                                        options={holdTypeOptions} value={holdType} onchange={handleHoldTypeChange}
+                                        type="radio" class="slds-m-bottom_medium">
+                                    </lightning-radio-group>
+                                </template>
+
+                                <template if:true={isPartialHoldSelected}>
+                                    <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                                        <p class="slds-text-body_small">
+                                            <strong>Concept 2 - Conditional Partial Hold:</strong> Withhold a specific
+                                            amount (e.g. ₹5,000 for asset/laptop damage). It is deducted from net pay
+                                            this month. In the following month, management assesses the damage and
+                                            settles it (releasing the balance back to the employee and retaining the
+                                            repair cost).
+                                        </p>
+                                    </div>
+                                    <lightning-input type="number" formatter="currency" step="0.01"
+                                        label="Partial Hold Amount (₹)" value={partialHoldAmount}
+                                        max={maxHoldableAmount} min="1" onchange={handlePartialHoldAmountChange}
+                                        class="slds-m-bottom_small" required>
+                                    </lightning-input>
+                                    <p class="slds-text-body_small slds-text-color_weak slds-m-bottom_medium">
+                                        Max available for withholding: <strong>₹{maxHoldableAmount}</strong>
+                                    </p>
+                                </template>
+
+                                <template if:false={isPartialHoldSelected}>
+                                    <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                                        <p class="slds-text-body_small">
+                                            <strong>Concept 1 - Full Salary Hold:</strong> Withholds 100% of
+                                            disbursement. Employee is excluded from Bank Disbursement file and payslip
+                                            email/portal release until full clearance.
+                                        </p>
+                                    </div>
+                                </template>
+
+                                <lightning-combobox label="Reason for Withholding Salary" value={selectedHoldReason}
+                                    options={holdReasonOptions} onchange={handleHoldReasonChange} required>
+                                </lightning-combobox>
+                                <lightning-textarea label="Specific Notes / Instructions" value={customHoldNotes}
+                                    onchange={handleCustomNotesChange} class="slds-m-top_small"
+                                    placeholder="Provide details for withholding salary (e.g. Asset return pending, laptop repair estimate pending)...">
+                                </lightning-textarea>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <template if:true={isEditingPartialHold}>
+                                    <lightning-button variant="outline-brand" label="Clear Partial Hold"
+                                        icon-name="utility:close" onclick={handleClearPartialHold}
+                                        disabled={isUpdatingHold} class="slds-float_left"></lightning-button>
+                                </template>
+                                <lightning-button variant="neutral" label="Cancel" onclick={handleCloseHoldModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="destructive" label="Confirm Hold" icon-name="utility:pause"
+                                    onclick={handleConfirmHoldSalary} disabled={isUpdatingHold}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Release / Unhold Salary Modal -->
+                <template if:true={showUnholdModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_success">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseUnholdModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Release Withheld Salary</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <p class="slds-m-bottom_small">
+                                    Release withheld salary for <strong>{selectedEmployeeName}</strong>.
+                                </p>
+                                <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                                    <p class="slds-text-body_small">
+                                        Current Hold Reason: <strong>{currentHoldReasonDisplay}</strong>
+                                    </p>
+                                    <p class="slds-text-body_small slds-m-top_xx-small">
+                                        Un-holding will update this payslip status to <strong>Released</strong> and make
+                                        it immediately visible to the employee on the portal.
+                                    </p>
+                                </div>
+                                <lightning-input type="checkbox"
+                                    label="Send Payslip Email with PDF Attachment to Employee Now"
+                                    checked={sendEmailOnUnhold} onchange={handleSendEmailOnUnholdChange}>
+                                </lightning-input>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Cancel" onclick={handleCloseUnholdModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="brand" label="Confirm &amp; Release Salary"
+                                    icon-name="utility:play" onclick={handleConfirmUnholdSalary}
+                                    disabled={isUpdatingHold}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Settle Partial Salary Hold Modal -->
+                <template if:true={showSettleModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_info">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseSettleModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Settle Held Salary - {selectedEmployeeName}</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                                    <div class="slds-grid slds-gutters">
+                                        <div class="slds-col slds-size_1-of-2">
+                                            <p class="slds-text-title_bold">Total Held Amount</p>
+                                            <p class="slds-text-heading_small slds-text-color_error font-bold">
+                                                ₹{settleTotalHeld}</p>
+                                        </div>
+                                        <div class="slds-col slds-size_1-of-2">
+                                            <p class="slds-text-title_bold">Withholding Reason</p>
+                                            <p class="slds-text-body_regular">{currentHoldReasonDisplay}</p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="slds-grid slds-gutters slds-m-bottom_medium">
+                                    <div class="slds-col slds-size_1-of-2">
+                                        <lightning-input type="number" formatter="currency" step="0.01"
+                                            label="Amount to Release to Employee (₹)" value={settleReleaseAmount}
+                                            onchange={handleSettleReleaseAmountChange} required>
+                                        </lightning-input>
+                                        <p class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small">
+                                            Will be credited into employee's net pay in the selected payroll period.
+                                        </p>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-2">
+                                        <lightning-input type="number" formatter="currency" step="0.01"
+                                            label="Amount Retained by Company (₹)" value={settleRetainAmount}
+                                            onchange={handleSettleRetainAmountChange} required>
+                                        </lightning-input>
+                                        <p class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small">
+                                            Permanently retained towards damage recovery / asset loss.
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <lightning-combobox label="Crediting Payroll Period" value={settleTargetPeriodId}
+                                    options={settlePeriodOptions} onchange={handleSettleTargetPeriodChange} required
+                                    class="slds-m-bottom_small">
+                                </lightning-combobox>
+
+                                <lightning-textarea label="Settlement Remarks / Recovery Reason" value={settleRemarks}
+                                    onchange={handleSettleRemarksChange}
+                                    placeholder="e.g. Asset inspection completed. Rs.2000 retained for repair, Rs.3000 released..."
+                                    required>
+                                </lightning-textarea>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Cancel" onclick={handleCloseSettleModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="brand" label="Confirm Settlement" icon-name="utility:check"
+                                    onclick={handleConfirmSettleHold}
+                                    disabled={isSubmittingSettlement}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Consolidated Multi-Period Payroll Export Modal -->
+                <template if:true={showConsolidatedModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_info">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseConsolidatedModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Export Consolidated Payroll Summary</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <p class="slds-text-body_regular slds-m-bottom_medium">
+                                    Download a consolidated Excel register aggregating employee-wise totals and monthly
+                                    breakdowns across a Financial Year or custom month range.
+                                </p>
+                                <lightning-combobox label="Select Financial Year / Range Preset"
+                                    value={consolidatedRangeMode} options={consolidatedRangeOptions}
+                                    onchange={handleConsolidatedRangeModeChange} class="slds-m-bottom_medium">
+                                </lightning-combobox>
+
+                                <div class="slds-grid slds-gutters slds-m-bottom_small">
+                                    <div class="slds-col slds-size_1-of-4">
+                                        <lightning-combobox label="From Month" value={consFromMonth}
+                                            options={monthNumberOptions} onchange={handleConsFromMonthChange}>
+                                        </lightning-combobox>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-4">
+                                        <lightning-combobox label="From Year" value={consFromYear}
+                                            options={consolidatedYearOptions} onchange={handleConsFromYearChange}>
+                                        </lightning-combobox>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-4">
+                                        <lightning-combobox label="To Month" value={consToMonth}
+                                            options={monthNumberOptions} onchange={handleConsToMonthChange}>
+                                        </lightning-combobox>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-4">
+                                        <lightning-combobox label="To Year" value={consToYear}
+                                            options={consolidatedYearOptions} onchange={handleConsToYearChange}>
+                                        </lightning-combobox>
+                                    </div>
+                                </div>
+
+                                <lightning-input type="checkbox"
+                                    label="Include Paid &amp; Released periods only (exclude Draft / Under Review)"
+                                    checked={consExcludeDraft} onchange={handleConsExcludeDraftChange}
+                                    class="slds-m-bottom_medium">
+                                </lightning-input>
+
+                                <div class="slds-box slds-theme_shade">
+                                    <p class="slds-text-body_small">
+                                        <strong>Matched Periods:</strong> {consolidatedMatchedPeriodsSummary}
+                                    </p>
+                                </div>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Cancel"
+                                    onclick={handleCloseConsolidatedModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="brand" label="Download Consolidated Excel"
+                                    icon-name="utility:download" onclick={handleDownloadConsolidatedReport}
+                                    disabled={isExportingConsolidated}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Ad-Hoc Bonus, Incentives & Reimbursements Modal -->
+                <template if:true={showAdhocModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_medium">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_success">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseAdhocModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Ad-Hoc Bonus &amp; Reimbursements —
+                                    {selectedEmployeeName}</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                                    <p class="slds-text-body_small">
+                                        Enter one-time period adjustments without altering base Salary Details.
+                                        <strong>Bonus / Incentive</strong> is added to Taxable Gross (TDS applies, EPF
+                                        untouched); <strong>Expense Reimbursement</strong> is a non-taxable addition
+                                        directly to Net Pay.
+                                    </p>
+                                </div>
+
+                                <div class="slds-grid slds-gutters slds-wrap slds-m-bottom_medium">
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12">
+                                        <lightning-combobox label="Adjustment Type" value={adhocAdjustmentType}
+                                            options={adhocTypeOptions} onchange={handleAdhocTypeChange} required>
+                                        </lightning-combobox>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12">
+                                        <lightning-input type="number" formatter="currency" step="0.01" min="1"
+                                            label="Amount (₹)" value={adhocAmount} onchange={handleAdhocAmountChange}
+                                            required>
+                                        </lightning-input>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12 slds-align-bottom">
+                                        <lightning-button variant="brand" label="Add Adjustment" icon-name="utility:add"
+                                            onclick={handleSaveAdhocAdjustment} disabled={isSavingAdhoc}>
+                                        </lightning-button>
+                                    </div>
+                                    <div class="slds-col slds-size_1-of-1 slds-m-top_small">
+                                        <lightning-input type="text" label="Remarks / Description" value={adhocRemarks}
+                                            onchange={handleAdhocRemarksChange}
+                                            placeholder="e.g. Q2 Performance Bonus, Client Visit Travel Reimbursement"
+                                            required>
+                                        </lightning-input>
+                                    </div>
+                                </div>
+
+                                <h3 class="slds-text-heading_small slds-m-bottom_x-small">Saved Adjustments for This
+                                    Period</h3>
+                                <template if:true={adhocList.length}>
+                                    <table class="slds-table slds-table_bordered slds-table_cell-buffer">
+                                        <thead>
+                                            <tr>
+                                                <th>Ref #</th>
+                                                <th>Type</th>
+                                                <th>Amount (₹)</th>
+                                                <th>Remarks</th>
+                                                <th style="width: 70px;">Action</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template for:each={adhocList} for:item="adj">
+                                                <tr key={adj.Id}>
+                                                    <td>{adj.Name}</td>
+                                                    <td>{adj.Adjustment_Type__c}</td>
+                                                    <td><lightning-formatted-number value={adj.Amount__c}
+                                                            format-style="currency"
+                                                            currency-code="INR"></lightning-formatted-number></td>
+                                                    <td>{adj.Remarks__c}</td>
+                                                    <td>
+                                                        <lightning-button-icon icon-name="utility:delete" variant="bare"
+                                                            title="Remove Adjustment" data-id={adj.Id}
+                                                            onclick={handleDeleteAdhocAdjustment}
+                                                            disabled={isSavingAdhoc}>
+                                                        </lightning-button-icon>
+                                                    </td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </template>
+                                <template if:false={adhocList.length}>
+                                    <p class="slds-text-color_weak slds-text-body_small">No ad-hoc adjustments added for
+                                        this period yet.</p>
+                                </template>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Close"
+                                    onclick={handleCloseAdhocModal}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Statutory Compliance Reports Modal -->
+                <template if:true={showComplianceModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_alt-inverse">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseComplianceModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Statutory Compliance Exports (PF, ESIC, PT &amp;
+                                    TDS)</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <p class="slds-text-body_regular slds-m-bottom_medium">
+                                    Download ready-to-file statutory returns and finance challan verification schedules
+                                    for a single month or across a consolidated date range (Excel formats).
+                                </p>
+                                <lightning-combobox label="Select Compliance Report Format"
+                                    value={selectedComplianceReport} options={complianceReportOptions}
+                                    onchange={handleComplianceReportChange} class="slds-m-bottom_medium">
+                                </lightning-combobox>
+
+                                <lightning-radio-group name="complianceScopeGroup" label="Export Scope"
+                                    options={complianceScopeOptions} value={complianceScope}
+                                    onchange={handleComplianceScopeChange} type="radio" disabled={isComplianceEcrTxt}
+                                    class="slds-m-bottom_medium">
+                                </lightning-radio-group>
+
+                                <template if:true={isComplianceRangeMode}>
+                                    <lightning-combobox label="Select Financial Year / Range Preset"
+                                        value={consolidatedRangeMode} options={consolidatedRangeOptions}
+                                        onchange={handleConsolidatedRangeModeChange} class="slds-m-bottom_medium">
+                                    </lightning-combobox>
+
+                                    <div class="slds-grid slds-gutters slds-m-bottom_small">
+                                        <div class="slds-col slds-size_1-of-4">
+                                            <lightning-combobox label="From Month" value={consFromMonth}
+                                                options={monthNumberOptions} onchange={handleConsFromMonthChange}>
+                                            </lightning-combobox>
+                                        </div>
+                                        <div class="slds-col slds-size_1-of-4">
+                                            <lightning-combobox label="From Year" value={consFromYear}
+                                                options={consolidatedYearOptions} onchange={handleConsFromYearChange}>
+                                            </lightning-combobox>
+                                        </div>
+                                        <div class="slds-col slds-size_1-of-4">
+                                            <lightning-combobox label="To Month" value={consToMonth}
+                                                options={monthNumberOptions} onchange={handleConsToMonthChange}>
+                                            </lightning-combobox>
+                                        </div>
+                                        <div class="slds-col slds-size_1-of-4">
+                                            <lightning-combobox label="To Year" value={consToYear}
+                                                options={consolidatedYearOptions} onchange={handleConsToYearChange}>
+                                            </lightning-combobox>
+                                        </div>
+                                    </div>
+
+                                    <lightning-input type="checkbox"
+                                        label="Include Paid &amp; Released periods only (exclude Draft / Under Review)"
+                                        checked={consExcludeDraft} onchange={handleConsExcludeDraftChange}
+                                        class="slds-m-bottom_medium">
+                                    </lightning-input>
+
+                                    <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                                        <p class="slds-text-body_small">
+                                            <strong>Matched Periods:</strong> {consolidatedMatchedPeriodsSummary}
+                                        </p>
+                                    </div>
+                                </template>
+
+                                <div class="slds-box slds-theme_shade">
+                                    <p class="slds-text-body_small">
+                                        <strong>Note:</strong> EPFO ECR <code>.txt</code> is strictly a monthly upload
+                                        format required by the EPFO portal (uses <code>#~#</code> delimiters). Choose
+                                        any <code>.xls</code> schedule above to export a Consolidated Date Range.
+                                    </p>
+                                </div>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Cancel" onclick={handleCloseComplianceModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="brand" label="Download Compliance Report"
+                                    icon-name="utility:download" onclick={handleDownloadComplianceReport}
+                                    disabled={isExportingCompliance}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Bank Disbursement Modal -->
+                <template if:true={showBankModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseBankModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Export Bank Disbursement File</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <p class="slds-text-body_regular slds-m-bottom_medium">
+                                    Generate and download bulk salary payout batch files formatted for corporate banking
+                                    portals.
+                                </p>
+                                <lightning-combobox name="bankFormatSelect" label="Select Bank Format"
+                                    value={selectedBankFormat} options={bankFormatOptions}
+                                    onchange={handleBankFormatChange}>
+                                </lightning-combobox>
+                                <div class="slds-box slds-theme_shade slds-m-top_medium">
+                                    <p class="slds-text-body_small">
+                                        <strong>Tip:</strong> The generated CSV contains all eligible employees with
+                                        active bank account numbers and net pay amounts for direct batch upload.
+                                    </p>
+                                </div>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button variant="neutral" label="Cancel" onclick={handleCloseBankModal}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button variant="brand" label="Download File" icon-name="utility:download"
+                                    onclick={handleDownloadBankFile}
+                                    disabled={isDownloadingBankFile}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- New Period Modal -->
+                <template if:true={showNewPeriodModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="modal-header">
+                                <h2 class="slds-text-heading_medium">Create New Payroll Period</h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <lightning-record-edit-form object-api-name="Payroll_Period__c"
+                                    onsuccess={handlePeriodCreated}>
+                                    <div class="slds-grid slds-wrap slds-gutters">
+                                        <div class="slds-col slds-size_1-of-1">
+                                            <lightning-input-field field-name="Name"></lightning-input-field>
+                                        </div>
+                                        <div class="slds-col slds-size_1-of-2">
+                                            <lightning-input-field field-name="Month__c"></lightning-input-field>
+                                        </div>
+                                        <div class="slds-col slds-size_1-of-2">
+                                            <lightning-input-field field-name="Year__c"></lightning-input-field>
+                                        </div>
+                                    </div>
+                                    <div class="slds-m-top_medium slds-text-align_right">
+                                        <lightning-button variant="neutral" label="Cancel" onclick={handleCancelModal}
+                                            class="slds-m-right_x-small"></lightning-button>
+                                        <lightning-button variant="brand" type="submit"
+                                            label="Create Period"></lightning-button>
+                                    </div>
+                                </lightning-record-edit-form>
+                            </div>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Variable Pay & Eligibility Review Modal (PAY-21 to PAY-24) -->
+                <template if:true={showVariablePayModal}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_large">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header slds-theme_info">
+                                <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                                    title="Close" onclick={handleCloseVariablePayModal}>
+                                    <lightning-icon icon-name="utility:close" size="small"
+                                        variant="inverse"></lightning-icon>
+                                </button>
+                                <h2 class="slds-text-heading_medium">Variable Pay Frequency, Eligibility &amp; Approval
+                                </h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium"
+                                style="max-height: 74vh; overflow-y: auto;">
+                                <div
+                                    class="slds-box slds-theme_shade slds-m-bottom_medium slds-grid slds-wrap slds-grid_align-spread slds-grid_vertical-align-center">
+                                    <div class="slds-size_1-of-1 slds-large-size_7-of-12">
+                                        <p class="slds-text-body_small">
+                                            <strong>FY Apr–Mar Schedule:</strong> Monthly (all months) | Quarterly (Jun,
+                                            Sep, Dec, Mar) | Half-Yearly (Sep, Mar) | Annual (Mar).<br />
+                                            <strong>Auto-Exclusions (PAY-23):</strong> Notice Period (Exit Date),
+                                            Approved Maternity Leave, and Extended LOP (&ge; 30 days).
+                                        </p>
+                                    </div>
+                                    <div class="slds-grid slds-gutters_x-small slds-grid_vertical-align-end">
+                                        <template if:true={hasPullableEmployees}>
+                                            <div class="slds-col" style="min-width: 220px;">
+                                                <lightning-combobox label="Trigger Out-of-Cycle Employee"
+                                                    variant="label-hidden" placeholder="Pull non-due employee..."
+                                                    value={selectedPullEmpId} options={varPayPullOptions}
+                                                    onchange={handlePullEmpChange}>
+                                                </lightning-combobox>
+                                            </div>
+                                            <div class="slds-col">
+                                                <lightning-button label="Trigger" variant="neutral"
+                                                    onclick={handleTriggerPullEmployee}
+                                                    disabled={isSavingVarPay}></lightning-button>
+                                            </div>
+                                        </template>
+                                        <div class="slds-col">
+                                            <lightning-button label="Approve All Eligible" variant="brand"
+                                                icon-name="utility:check" onclick={handleBulkApproveVarPay}
+                                                disabled={varPayPeriodPaid}></lightning-button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <template if:true={isLoadingVarPay}>
+                                    <div class="slds-p-around_medium slds-text-align_center">
+                                        <lightning-spinner alternative-text="Loading Variable Pay queue..."
+                                            size="medium"></lightning-spinner>
+                                    </div>
+                                </template>
+
+                                <template if:false={isLoadingVarPay}>
+                                    <template if:true={hasVarPayRows}>
+                                        <table
+                                            class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_compact">
+                                            <thead>
+                                                <tr>
+                                                    <th>Employee</th>
+                                                    <th>Frequency</th>
+                                                    <th class="slds-text-align_right">Cycle Due (₹)</th>
+                                                    <th>Eligibility Check</th>
+                                                    <th style="width: 135px;">Approved (₹)</th>
+                                                    <th>Status</th>
+                                                    <th>Actions</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <template for:each={varPayRows} for:item="row">
+                                                    <tr key={row.payoutId}>
+                                                        <td>
+                                                            <strong>{row.employeeName}</strong>
+                                                            <div class="slds-text-body_small slds-text-color_weak">
+                                                                {row.empCode} • {row.department}</div>
+                                                        </td>
+                                                        <td>{row.frequency}</td>
+                                                        <td class="slds-text-align_right">
+                                                            ₹{row.calculatedAmount}
+                                                            <template if:true={row.hasDeferredIncoming}>
+                                                                <div class="slds-text-color_weak"
+                                                                    style="font-size: 10px;">
+                                                                    Incl. ₹{row.deferredAmount} carried from
+                                                                    {row.deferredFromPeriodName}
+                                                                </div>
+                                                            </template>
+                                                        </td>
+                                                        <td>
+                                                            <span
+                                                                class={row.eligBadgeClass}>{row.eligibilityStatus}</span>
+                                                            <div class="slds-text-body_small slds-text-color_weak">
+                                                                {row.eligibilityReason}</div>
+                                                        </td>
+                                                        <td>
+                                                            <lightning-input type="number" variant="label-hidden"
+                                                                label="Approved Amount" value={row.approvedAmount}
+                                                                data-id={row.payoutId} onchange={handleVarPayAmountEdit}
+                                                                disabled={row.isRowDisabled} min="0">
+                                                            </lightning-input>
+                                                        </td>
+                                                        <td>
+                                                            <span class={row.appBadgeClass}>{row.approvalStatus}</span>
+                                                            <template if:true={row.deferredToPeriodName}>
+                                                                <div class="slds-text-body_small slds-text-color_weak">
+                                                                    &rarr; {row.deferredToPeriodName}</div>
+                                                            </template>
+                                                        </td>
+                                                        <td>
+                                                            <div class="slds-button-group" role="group">
+                                                                <lightning-button label={row.approveBtnLabel}
+                                                                    size="small" variant="success"
+                                                                    data-id={row.payoutId}
+                                                                    onclick={handleApproveSingleVarPay}
+                                                                    disabled={row.isRowDisabled}></lightning-button>
+                                                                <lightning-button label="Defer" size="small"
+                                                                    variant="neutral" data-id={row.payoutId}
+                                                                    onclick={handleOpenDeferDialog}
+                                                                    disabled={row.isRowDisabled}></lightning-button>
+                                                                <lightning-button label="Exclude" size="small"
+                                                                    variant="destructive-text" data-id={row.payoutId}
+                                                                    onclick={handleExcludeSingleVarPay}
+                                                                    disabled={row.isRowDisabled}></lightning-button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </table>
+                                    </template>
+                                    <template if:false={hasVarPayRows}>
+                                        <div
+                                            class="slds-p-around_large slds-text-align_center slds-theme_shade slds-radius">
+                                            <p class="slds-text-body_regular slds-text-color_weak">
+                                                No Contractual Variable Pay payouts are scheduled or deferred for this
+                                                period. Use <strong>Trigger Out-of-Cycle Employee</strong> above if
+                                                needed.
+                                            </p>
+                                        </div>
+                                    </template>
+                                </template>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button label="Close"
+                                    onclick={handleCloseVariablePayModal}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <!-- Defer Variable Pay Sub-Modal (PAY-24) -->
+                <template if:true={showDeferDialog}>
+                    <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container">
+                            <header class="slds-modal__header">
+                                <h2 class="slds-text-heading_small">Carry Forward / Defer Variable Pay — {deferEmpName}
+                                </h2>
+                            </header>
+                            <div class="slds-modal__content slds-p-around_medium">
+                                <lightning-combobox label="Target Payroll Period" value={deferTargetPeriodId}
+                                    options={varPayTargetPeriods} onchange={handleDeferTargetChange}
+                                    class="slds-m-bottom_small">
+                                </lightning-combobox>
+                                <lightning-input type="text" label="Deferral Reason / Remarks" value={deferRemarks}
+                                    onchange={handleDeferRemarksChange}>
+                                </lightning-input>
+                            </div>
+                            <footer class="slds-modal__footer">
+                                <lightning-button label="Cancel" onclick={handleCloseDeferDialog}
+                                    class="slds-m-right_x-small"></lightning-button>
+                                <lightning-button label="Confirm Deferral" variant="brand" onclick={handleConfirmDefer}
+                                    disabled={isSavingVarPay}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+            </lightning-tab>
+
+            <!-- TAB 2: EMPLOYEE COMPENSATION & APPRAISAL HUB -->
+            <lightning-tab label="💼 Employee Compensation &amp; Appraisals" value="compensation"
+                icon-name="standard:employee_job">
+                <c-hrms-compensation-admin></c-hrms-compensation-admin>
+            </lightning-tab>
+
+            <!-- TAB 3: STATUTORY & TAX CONFIGURATION HUB -->
+            <lightning-tab label="⚙️ Statutory &amp; Tax Settings" value="statutory"
+                icon-name="standard:custom_notification">
+                <c-hrms-statutory-config-admin></c-hrms-statutory-config-admin>
+            </lightning-tab>
+
+            <!-- TAB 4: EMPLOYEE LOANS & ADVANCES HUB -->
+            <lightning-tab label="💳 Loans &amp; Advances" value="loans" icon-name="standard:currency">
+                <c-hrms-loan-admin></c-hrms-loan-admin>
+            </lightning-tab>
+
+            <!-- TAB 5: FULL & FINAL (F&F) EXIT SETTLEMENT HUB -->
+            <lightning-tab label="🚪 F&amp;F Exit Settlement" value="fnf"
+                icon-name="standard:contract_line_outcome">
+                <c-hrms-fn-f-settlement></c-hrms-fn-f-settlement>
+            </lightning-tab>
+
+            <!-- TAB 6: BANK ACCOUNT APPROVALS & DISBURSEMENT ACCOUNTS -->
+            <lightning-tab label="🏦 Bank Approvals" value="bankapprovals"
+                icon-name="standard:account">
+                <c-hrms-bank-admin></c-hrms-bank-admin>
+            </lightning-tab>
+        </lightning-tabset>
+    </div>
+</template>

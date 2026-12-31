@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Effective_Period__c</fullName>
+    <description>Specifies whether this PT slab applies to the full Financial Year, H1 (Apr-Sep), or H2 (Oct-Mar).</description>
+    <label>Effective Period</label>
+    <required>false</required>
+    <trackHistory>false</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>Full Year</fullName>
+                <default>true</default>
+                <label>Full Year</label>
+            </value>
+            <value>
+                <fullName>H1 (Apr - Sep)</fullName>
+                <default>false</default>
+                <label>H1 (Apr - Sep)</label>
+            </value>
+            <value>
+                <fullName>H2 (Oct - Mar)</fullName>
+                <default>false</default>
+                <label>H2 (Oct - Mar)</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

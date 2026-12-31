@@ -1,0 +1,43 @@
+<template>
+    <lightning-card title="My Monthly Payslips" icon-name="custom:custom40">
+        <div class="slds-p-around_medium">
+            <template if:true={payslips}>
+                <table class="slds-table slds-table_bordered slds-table_cell-buffer">
+                    <thead>
+                        <tr class="slds-line-height_reset">
+                            <th scope="col"><div class="slds-truncate" title="Month/Year">Month/Year</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Gross Salary">Gross Salary</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Deductions">Deductions</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Net Payable">Net Payable</div></th>
+                            <th scope="col"><div class="slds-truncate" title="Action">Action</div></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template for:each={payslips} for:item="ps">
+                            <tr class="slds-hint-parent" key={ps.Id}>
+                                <td data-label="Month/Year">
+                                    <div class="slds-truncate">{ps.Payroll_Period__r.Month__c} {ps.Payroll_Period__r.Year__c}</div>
+                                </td>
+                                <td data-label="Gross Salary">
+                                    <div class="slds-truncate"><lightning-formatted-number value={ps.Actual_Gross_Salary__c} format-style="currency"></lightning-formatted-number></div>
+                                </td>
+                                <td data-label="Deductions">
+                                    <div class="slds-truncate"><lightning-formatted-number value={ps.Total_Deductions__c} format-style="currency"></lightning-formatted-number></div>
+                                </td>
+                                <td data-label="Net Payable">
+                                    <div class="slds-truncate"><strong><lightning-formatted-number value={ps.Net_Payable__c} format-style="currency"></lightning-formatted-number></strong></div>
+                                </td>
+                                <td data-label="Action">
+                                    <lightning-button-icon icon-name="utility:download" alternative-text="Download PDF" title="Download PDF" onclick={handleDownload} data-id={ps.Id}></lightning-button-icon>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </template>
+            <template if:false={payslips}>
+                <p>No payslips found yet.</p>
+            </template>
+        </div>
+    </lightning-card>
+</template>

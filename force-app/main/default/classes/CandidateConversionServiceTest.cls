@@ -27,7 +27,7 @@ private class CandidateConversionServiceTest {
             Middle_Name__c = 'A',
             Date_Of_Birth__c = Date.newInstance(1995, 5, 12),
             Gender__c = 'Male',
-            Department__c = 'SFDC',
+            Department__c = 'Salesforce',
             Personal_Email__c = 'john.doe@example.com',
             Phone_No__c = '9876543210',
             Aadhar_Card_Number__c = '123412341234',

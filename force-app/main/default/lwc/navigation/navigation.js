@@ -16,12 +16,13 @@ import NAME_FIELD from '@salesforce/schema/User.Name';
 import EMAIL_FIELD from '@salesforce/schema/User.Email';
 import PROFILE_NAME_FIELD from '@salesforce/schema/User.Profile.Name';
 import fotourl from '@salesforce/schema/User.FullPhotoUrl';
+import CATEGORY_FIELD from '@salesforce/schema/User.Employee_Category__c';
 
 
 // Comment out the Apex import until you create the controller
 // import getDashboardData from '@salesforce/apex/EmployeeDashboardController.getDashboardData';
 
-const USER_FIELDS = [NAME_FIELD, EMAIL_FIELD, PROFILE_NAME_FIELD, fotourl];
+const USER_FIELDS = [NAME_FIELD, EMAIL_FIELD, PROFILE_NAME_FIELD, fotourl, CATEGORY_FIELD];
 
 export default class EmployeeDashboard extends LightningElement {
     @track employeeId = USER_ID;
@@ -33,6 +34,7 @@ export default class EmployeeDashboard extends LightningElement {
     @track currentUserName = '';
     @track currentUserEmail = '';
     @track currentUserProfile = '';
+    @track employeeCategory = '';
     @track userDataLoaded = false;
     //Attendancerate populated --sri--
     @track attendanceRatepr = '0.0';
@@ -71,6 +73,7 @@ export default class EmployeeDashboard extends LightningElement {
 @track lastMonthPendingHours = '0';
 @track lastMonthName = '';
 @track wfhActiveSubTab = '';
+@track payrollActiveSubTab = 'payslips';
 
 @track isManager = false;
 
@@ -98,9 +101,12 @@ export default class EmployeeDashboard extends LightningElement {
             this.currentUserName = data.fields.Name.value;
             this.currentUserEmail = data.fields.Email.value;
             this.currentUserProfile = data.fields.Profile?.value?.fields?.Name?.value || 'User';
+            this.employeeCategory = data.fields.Employee_Category__c?.value || '';
             this.userDataLoaded = true;
             this.currentUserPhotoUrl = data.fields.FullPhotoUrl.value;
 
+            // Re-evaluate tab visibility now that we have the employee category
+            this.updateTabsBasedOnAccess();
 
             // Load dashboard data after user info is loaded
             this.loadDashboardData();
@@ -113,6 +119,7 @@ export default class EmployeeDashboard extends LightningElement {
             this.currentUserName = 'User';
             this.currentUserProfile = 'Employee';
             this.userDataLoaded = true;
+            this.updateTabsBasedOnAccess();
             this.loadDashboardData();
         }
     }
@@ -215,13 +222,24 @@ this.submittedTimesheetCount = requestCounts?.submittedTimesheet ?? 0;
 
  // REPLACE the entire updateTabsBasedOnAccess() method with this:
 updateTabsBasedOnAccess() {
+    const isIntern = this.employeeCategory === 'Intern-Stipend' || this.employeeCategory === 'Unpaid Intern';
+    
     // ── Base tabs always shown ──────────────────────────────────────────────
     const baseTabs = [
         { label: 'Overview',     value: 'overview',           cssClass: 'tab-button' },
         { label: 'Attendance',   value: 'attendance',          cssClass: 'tab-button' },
-        { label: 'Timesheet',    value: 'timesheet',           cssClass: 'tab-button' },
-        { label: 'WorkFlex Hub', value: 'employeeselfservice', cssClass: 'tab-button', placeholder: 'Manage leaves, WFH, and hybrid schedules' },
+        { label: 'Timesheet',    value: 'timesheet',           cssClass: 'tab-button' }
     ];
+
+    // Only show WorkFlex Hub to non-interns
+    if (!isIntern) {
+        baseTabs.push({ 
+            label: 'WorkFlex Hub', 
+            value: 'employeeselfservice', 
+            cssClass: 'tab-button', 
+            placeholder: 'Manage leaves, WFH, and hybrid schedules' 
+        });
+    }
 
     // ── Team Lead tab — only if user is a manager ───────────────────────────
     if (this.isManager) {
@@ -235,10 +253,16 @@ updateTabsBasedOnAccess() {
     // ── Admin tabs — only if user is an admin ──────────────────────────────
     if (this.showChild) {
         baseTabs.push(
+            { label: 'Payroll Admin',    value: 'payrolladmin',    cssClass: 'tab-button' },
             { label: 'Admin Attendance', value: 'adminattendance', cssClass: 'tab-button' },
             { label: 'Admin Leave',      value: 'adminleave',      cssClass: 'tab-button' },
             { label: 'Admin Timesheet',  value: 'admintimesheet',  cssClass: 'tab-button' }
         );
+    }
+
+    // ── Payroll & Tax (Only for non-interns) ──
+    if (!isIntern) {
+        baseTabs.push({ label: 'Payroll & Tax', value: 'payslip', cssClass: 'tab-button' });
     }
 
     // ── Re-apply active style to whichever tab is currently selected ────────
@@ -261,6 +285,35 @@ updateTabsBasedOnAccess() {
     closePopup() {
         this.showPopup = false;
     }
+handleCheckInNow() {
+    this.showPopup = false;
+
+    this.activeTab = 'attendance';
+    sessionStorage.setItem('navActiveTab', 'attendance');
+    this.updateTabStyles('attendance');
+
+    // Use a longer delay + retry logic to ensure child component is rendered
+    let attempts = 0;
+    const maxAttempts = 10;
+    
+    const tryOpenModal = () => {
+        attempts++;
+        const attendanceComp = this.template.querySelector('c-attendance-component');
+        
+        if (attendanceComp) {
+            console.log('✅ Attendance component found, opening check-in modal');
+            attendanceComp.openCheckInFromParent();
+        } else if (attempts < maxAttempts) {
+            console.log(`⏳ Attempt ${attempts}: component not ready, retrying...`);
+            setTimeout(tryOpenModal, 300);
+        } else {
+            console.warn('⚠️ Could not find attendance component after max attempts');
+        }
+    };
+
+    // Start trying after initial render delay
+    setTimeout(tryOpenModal, 600);
+}
 
     // checkAdmin() {
     //         isAdminUser({ userId: USER_ID })
@@ -546,6 +599,45 @@ handleNavigateToWFH() {
         return this.activeTab === 'payslip';
     }
 
+    get isPayrollPayslipsSubTab() {
+        return this.payrollActiveSubTab === 'payslips';
+    }
+
+    get isPayrollTaxSubTab() {
+        return this.payrollActiveSubTab === 'tax';
+    }
+
+    get isPayrollLoansSubTab() {
+        return this.payrollActiveSubTab === 'loans';
+    }
+
+    get isPayrollBankSubTab() {
+        return this.payrollActiveSubTab === 'bank';
+    }
+
+    get payrollPayslipsSubTabClass() {
+        return 'subtab-pill-btn' + (this.payrollActiveSubTab === 'payslips' ? ' active' : '');
+    }
+
+    get payrollTaxSubTabClass() {
+        return 'subtab-pill-btn' + (this.payrollActiveSubTab === 'tax' ? ' active' : '');
+    }
+
+    get payrollLoansSubTabClass() {
+        return 'subtab-pill-btn' + (this.payrollActiveSubTab === 'loans' ? ' active' : '');
+    }
+
+    get payrollBankSubTabClass() {
+        return 'subtab-pill-btn' + (this.payrollActiveSubTab === 'bank' ? ' active' : '');
+    }
+
+    handlePayrollSubTab(event) {
+        const tab = event.currentTarget.dataset.tab;
+        if (tab) {
+            this.payrollActiveSubTab = tab;
+        }
+    }
+
     get isGoalsActive() {
         return this.activeTab === 'goals';
     }
@@ -568,6 +660,10 @@ handleNavigateToWFH() {
 
      get isAdminTimesheetActive() {
         return this.activeTab === 'admintimesheet';
+    }
+
+    get isPayrollAdminActive() {
+        return this.activeTab === 'payrolladmin';
     }
     // NEW: Method to pass data to child attendance component
     get attendanceComponentData() {

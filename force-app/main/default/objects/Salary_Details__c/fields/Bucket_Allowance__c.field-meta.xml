@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Bucket_Allowance__c</fullName>
+    <description>Manually editable allowance</description>
+    <inlineHelpText>Food, Telephone, Fuel, Car Driver, NPS, etc.</inlineHelpText>
+    <label>Bucket Allowance</label>
+    <precision>7</precision>
+    <required>false</required>
+    <scale>2</scale>
+    <trackHistory>false</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>Currency</type>
+</CustomField>

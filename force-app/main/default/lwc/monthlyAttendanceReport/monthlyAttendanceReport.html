@@ -1,6 +1,6 @@
 <template>
     <div class="report-container">
-        
+
         <!-- Header Section -->
         <div class="report-header">
             <div class="header-left">
@@ -11,16 +11,16 @@
                 </div>
             </div>
             <div class="header-actions">
-                <lightning-button 
-                    variant="brand" 
-                    label="Generate Report" 
+                <lightning-button
+                    variant="brand"
+                    label="Generate Report"
                     icon-name="utility:refresh"
                     onclick={handleGenerateReport}
                     disabled={isLoading}>
                 </lightning-button>
-                <lightning-button 
-                    variant="success" 
-                    label="Export to Excel" 
+                <lightning-button
+                    variant="success"
+                    label="Export to Excel"
                     icon-name="utility:download"
                     onclick={handleExportToExcel}
                     disabled={isExporting}>
@@ -43,7 +43,6 @@
                     required>
                 </lightning-combobox>
 
-
                 <!-- Year Selection -->
                 <lightning-combobox
                     name="year"
@@ -55,7 +54,6 @@
                     required>
                 </lightning-combobox>
 
-
                 <!-- Department Filter -->
                 <lightning-combobox
                     name="department"
@@ -65,7 +63,6 @@
                     options={departmentOptions}
                     onchange={handleDepartmentChange}>
                 </lightning-combobox>
-
 
                 <!-- Manager Filter -->
                 <lightning-combobox
@@ -137,7 +134,7 @@
                                 <th class="fixed-column emp-doj-col">DOJ</th>
                                 <th class="fixed-column location-col">Work Location</th>
                                 <th class="fixed-column manager-col">Reporting Manager</th>
-                                
+
                                 <!-- Date Columns (Dynamic) -->
                                 <template for:each={dateHeaders} for:item="date">
                                     <th key={date.value} class={date.headerClass}>
@@ -148,15 +145,16 @@
                                     </th>
                                 </template>
 
-
                                 <!-- Summary Columns -->
                                 <th class="summary-col summary-header-text">Total Days</th>
                                 <th class="summary-col summary-header-text">Working Days</th>
                                 <th class="summary-col summary-header-text">Present</th>
+                                <th class="summary-col summary-header-text">WFH</th>
+                                <th class="summary-col summary-header-text">WFO</th>
                                 <th class="summary-col summary-header-text">Absent</th>
                                 <th class="summary-col summary-header-text">Leaves</th>
                                 <th class="summary-col summary-header-text">Holidays</th>
-                                <th class="summary-col summary-header-text">Days Payable</th> <!-- ✅ NEW -->
+                                <th class="summary-col summary-header-text">Days Payable</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -184,28 +182,33 @@
                                         </div>
                                     </td>
                                     <td class="fixed-column manager-col">{employee.managerName}</td>
-                                    
-                                    <!-- Date Columns (Attendance Status) -->
+
+                                    <!-- Date Columns (Attendance Status + Work Mode) -->
                                     <template for:each={employee.dailyAttendance} for:item="day">
                                         <td key={day.dateKey} class={day.cellClass}>
-                                            <span class={day.statusBadgeClass}>{day.statusCode}</span>
+                                            <div class="status-stack">
+                                                <span class={day.statusBadgeClass}>{day.statusCode}</span>
+                                                <template if:true={day.hasWorkMode}>
+                                                    <span class={day.workModeClass} title={day.workModeLabel}>{day.workModeCode}</span>
+                                                </template>
+                                            </div>
                                         </td>
                                     </template>
-
 
                                     <!-- Summary Columns -->
                                     <td class="summary-col summary-value-cell">{employee.totalDays}</td>
                                     <td class="summary-col summary-value-cell">{employee.workingDays}</td>
                                     <td class="summary-col present-value-cell">{employee.presentDays}</td>
+                                    <td class="summary-col wfh-value-cell">{employee.wfhDays}</td>
+                                    <td class="summary-col wfo-value-cell">{employee.wfoDays}</td>
                                     <td class="summary-col absent-value-cell">{employee.absentDays}</td>
                                     <td class="summary-col leave-value-cell">{employee.totalLeaves}</td>
                                     <td class="summary-col holiday-value-cell">{employee.holidayCount}</td>
-                                    <td class="summary-col payable-value-cell">{employee.daysPayable}</td> <!-- ✅ NEW -->
+                                    <td class="summary-col payable-value-cell">{employee.daysPayable}</td>
                                 </tr>
                             </template>
                         </tbody>
                     </table>
-
 
                     <!-- Loading More Indicator -->
                     <template if:true={isLoadingMore}>
@@ -266,6 +269,31 @@
                             <span class="legend-text">Loss of Pay</span>
                         </div>
                     </div>
+
+                    <!-- Work Mode Legend (shown under P / P*) -->
+                    <h3 class="legend-title legend-subtitle">Work Mode:</h3>
+                    <div class="legend-items">
+                        <div class="legend-item">
+                            <span class="legend-badge wfh-tag">WFH</span>
+                            <span class="legend-text">Work from Home</span>
+                        </div>
+                        <div class="legend-item">
+                            <span class="legend-badge wfo-tag">WFO</span>
+                            <span class="legend-text">Work from Office</span>
+                        </div>
+                        <div class="legend-item">
+                            <span class="legend-badge clt-tag">CLT</span>
+                            <span class="legend-text">Client Place</span>
+                        </div>
+                        <div class="legend-item">
+                            <span class="legend-badge fld-tag">FLD</span>
+                            <span class="legend-text">Field Work</span>
+                        </div>
+                        <div class="legend-item">
+                            <span class="legend-badge bt-tag">BT</span>
+                            <span class="legend-text">Business Travel</span>
+                        </div>
+                    </div>
                 </div>
             </template>
 
@@ -279,7 +307,6 @@
                 </div>
             </template>
         </template>
-
 
     </div>
 </template>

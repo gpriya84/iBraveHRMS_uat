@@ -386,6 +386,7 @@ public with sharing class TimesheetAdminController {
                 wrapper.status = entry.Approval_Status__c != null ? entry.Approval_Status__c : 'Pending';
                 wrapper.billingStatus = entry.Billing_Status__c != null ? entry.Billing_Status__c : 'Billable';
                 wrapper.task = entry.Tasks__c != null ? entry.Tasks__c : '';
+                wrapper.description = entry.Tasks__c != null ? entry.Tasks__c : '';
                 wrappers.add(wrapper);
             }
             System.debug('Returning ' + wrappers.size() + ' wrappers');
@@ -712,5 +713,6 @@ public static List<String> searchFilterOptions(String filterType, String searchT
         @AuraEnabled public String status;
         @AuraEnabled public String billingStatus;
         @AuraEnabled public String task;
+        @AuraEnabled public String description;
     }
 }

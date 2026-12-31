@@ -1025,4 +1025,385 @@ private class WFH_RequestTest {
             }
         }
     }
+
+    // =========================================================
+    // 19. Week Date Calculation Helpers
+    // =========================================================
+    @isTest
+    static void test_weekDateHelpers() {
+        Date wednesday = nextMonday(Date.today().addDays(7)).addDays(2); // Wednesday
+        Date mon = WFH_Request.getWeekStartMonday(wednesday);
+        Date sun = WFH_Request.getWeekEndSunday(wednesday);
+
+        System.assertEquals(mon.addDays(2), wednesday, 'Week start should be Monday');
+        System.assertEquals(mon.addDays(6), sun, 'Week end should be Sunday');
+        System.assertEquals(null, WFH_Request.getWeekStartMonday(null));
+        System.assertEquals(null, WFH_Request.getWeekEndSunday(null));
+    }
+
+    // =========================================================
+    // 20. Weekly Cumulative Approval Escalation
+    //     Twist scenario:
+    //     Mon: 1 day WFH (Manager approves -> Approved)
+    //     Wed-Thu: 2 days WFH in SAME week (Manager approves -> Escalates to HR!)
+    // =========================================================
+    @isTest
+    static void test_weeklyCumulativeWFH_EscalatesToHR() {
+        User emp = getEmployee();
+        User mgr = getManager();
+
+        // Safe week 10 weeks in the future so no conflict with other tests
+        Date mon = nextMonday(Date.today().addDays(70));
+        Date wed = mon.addDays(2);
+        Date thu = mon.addDays(3);
+
+        // 1. First request: 1 day on Monday
+        Work_from_home_Request__c req1 = new Work_from_home_Request__c(
+            Start_Date__c = mon,
+            End_Date__c   = mon,
+            Reason__c     = 'Monday WFH'
+        );
+
+        String id1;
+        System.runAs(emp) {
+            id1 = WFH_Request.submitWorkFromHomeRequest(req1);
+        }
+
+        // Manager approves Monday (1 day <= 2 -> final Approved)
+        WFH_Request.processManagerDecision(id1, 'Approved', 'Manager OK for Mon');
+        Work_from_home_Request__c saved1 = [SELECT Status__c, Approval_Level__c FROM Work_from_home_Request__c WHERE Id = :id1];
+        System.assertEquals('Approved', saved1.Status__c, '1-day WFH alone should be final Approved by Manager');
+
+        // 2. Second request: 2 days on Wed-Thu in the SAME week
+        Work_from_home_Request__c req2 = new Work_from_home_Request__c(
+            Start_Date__c = wed,
+            End_Date__c   = thu,
+            Reason__c     = 'Wed-Thu WFH same week'
+        );
+
+        String id2;
+        System.runAs(emp) {
+            id2 = WFH_Request.submitWorkFromHomeRequest(req2);
+        }
+
+        Work_from_home_Request__c saved2 = [
+            SELECT Id, Employee__c, Start_Date__c, End_Date__c, Number_of_Days__c, Status__c, Approval_Level__c
+            FROM Work_from_home_Request__c WHERE Id = :id2
+        ];
+
+        // Cumulative check: 1 existing + 2 new = 3 days > 2 -> requires HR!
+        Boolean needsHR = WFH_Request.requiresHRApproval(saved2);
+        System.assertEquals(true, needsHR, 'Cumulative 3 days in one week must require HR approval');
+
+        // Manager approves Wed-Thu -> must escalate to HR
+        Test.startTest();
+        WFH_Request.processManagerDecision(id2, 'Approved', 'Manager OK, escalating');
+        Test.stopTest();
+
+        Work_from_home_Request__c escalated2 = [
+            SELECT Status__c, Approval_Level__c FROM Work_from_home_Request__c WHERE Id = :id2
+        ];
+        System.assertEquals('Pending HR Approval', escalated2.Status__c, 'Should be Pending HR Approval due to weekly cumulative > 2');
+        System.assertEquals('HR', escalated2.Approval_Level__c, 'Approval Level should be HR');
+
+        // HR approves it
+        WFH_Request.processHRDecision(id2, 'Approved', 'HR final OK');
+        Work_from_home_Request__c final2 = [
+            SELECT Status__c, HR_Approval_Status__c FROM Work_from_home_Request__c WHERE Id = :id2
+        ];
+        System.assertEquals('Approved', final2.Status__c);
+        System.assertEquals('Approved', final2.HR_Approval_Status__c);
+    }
+
+    // =========================================================
+    // 21. Weekly Cumulative: Different Weeks -> Manager Only
+    // =========================================================
+    @isTest
+    static void test_weeklyCumulativeWFH_DifferentWeeks_ManagerOnly() {
+        User emp = getEmployee();
+
+        Date monWeek1 = nextMonday(Date.today().addDays(80));
+        Date tueWeek1 = monWeek1.addDays(1);
+
+        Date monWeek2 = monWeek1.addDays(7);
+        Date tueWeek2 = monWeek2.addDays(1);
+
+        // 2 days in Week 1
+        Work_from_home_Request__c req1 = new Work_from_home_Request__c(
+            Start_Date__c = monWeek1,
+            End_Date__c   = tueWeek1,
+            Reason__c     = 'Week 1 WFH'
+        );
+        String id1;
+        System.runAs(emp) {
+            id1 = WFH_Request.submitWorkFromHomeRequest(req1);
+        }
+        WFH_Request.processManagerDecision(id1, 'Approved', 'Week 1 OK');
+
+        // 2 days in Week 2
+        Work_from_home_Request__c req2 = new Work_from_home_Request__c(
+            Start_Date__c = monWeek2,
+            End_Date__c   = tueWeek2,
+            Reason__c     = 'Week 2 WFH'
+        );
+        String id2;
+        System.runAs(emp) {
+            id2 = WFH_Request.submitWorkFromHomeRequest(req2);
+        }
+
+        Work_from_home_Request__c saved2 = [
+            SELECT Id, Employee__c, Start_Date__c, End_Date__c, Number_of_Days__c, Status__c, Approval_Level__c
+            FROM Work_from_home_Request__c WHERE Id = :id2
+        ];
+
+        Boolean needsHR = WFH_Request.requiresHRApproval(saved2);
+        System.assertEquals(false, needsHR, 'Each week <= 2 days should NOT require HR');
+
+        WFH_Request.processManagerDecision(id2, 'Approved', 'Week 2 OK');
+        Work_from_home_Request__c final2 = [SELECT Status__c FROM Work_from_home_Request__c WHERE Id = :id2];
+        System.assertEquals('Approved', final2.Status__c);
+    }
+
+    // =========================================================
+    // 22. Weekly Cumulative: Rejected Requests are Ignored
+    // =========================================================
+    @isTest
+    static void test_weeklyCumulativeWFH_RejectedIgnored() {
+        User emp = getEmployee();
+
+        Date mon = nextMonday(Date.today().addDays(90));
+        Date wed = mon.addDays(2);
+        Date thu = mon.addDays(3);
+
+        // Monday 1 day submitted & rejected by Manager
+        Work_from_home_Request__c req1 = new Work_from_home_Request__c(
+            Start_Date__c = mon,
+            End_Date__c   = mon,
+            Reason__c     = 'Monday WFH'
+        );
+        String id1;
+        System.runAs(emp) {
+            id1 = WFH_Request.submitWorkFromHomeRequest(req1);
+        }
+        WFH_Request.processManagerDecision(id1, 'Rejected', 'Not approved for Mon');
+
+        // Second request: Wed-Thu 2 days in SAME week
+        Work_from_home_Request__c req2 = new Work_from_home_Request__c(
+            Start_Date__c = wed,
+            End_Date__c   = thu,
+            Reason__c     = 'Wed-Thu WFH'
+        );
+        String id2;
+        System.runAs(emp) {
+            id2 = WFH_Request.submitWorkFromHomeRequest(req2);
+        }
+
+        Work_from_home_Request__c saved2 = [
+            SELECT Id, Employee__c, Start_Date__c, End_Date__c, Number_of_Days__c, Status__c, Approval_Level__c
+            FROM Work_from_home_Request__c WHERE Id = :id2
+        ];
+
+        // Rejected Monday does NOT count, so cumulative is 2 days -> needsHR = false
+        Boolean needsHR = WFH_Request.requiresHRApproval(saved2);
+        System.assertEquals(false, needsHR, 'Rejected requests must not count towards cumulative weekly limit');
+
+        WFH_Request.processManagerDecision(id2, 'Approved', 'Wed-Thu OK');
+        Work_from_home_Request__c final2 = [SELECT Status__c FROM Work_from_home_Request__c WHERE Id = :id2];
+        System.assertEquals('Approved', final2.Status__c, 'Manager is final approver because total active days = 2');
+    }
+
+    // =========================================================
+    // 23. Cancellation / Revoke Happy Path
+    // =========================================================
+    @isTest
+    static void test_cancelWorkFromHomeRequest_Success() {
+        User emp = getEmployee();
+
+        Date futureMon = nextMonday(Date.today().addDays(100));
+        Work_from_home_Request__c req = new Work_from_home_Request__c(
+            Start_Date__c = futureMon,
+            End_Date__c   = futureMon,
+            Reason__c     = 'Cancel test'
+        );
+
+        String id;
+        System.runAs(emp) {
+            id = WFH_Request.submitWorkFromHomeRequest(req);
+        }
+
+        Test.startTest();
+        Map<String, Object> res;
+        System.runAs(emp) {
+            res = WFH_Request.cancelWorkFromHomeRequest(id, 'Coming to office for client visit');
+        }
+        Test.stopTest();
+
+        System.assertEquals(true, res.get('success'));
+        Work_from_home_Request__c cancelled = [
+            SELECT Status__c, Cancelled_Reason__c, Cancelled_By__c, Cancelled_Date__c
+            FROM Work_from_home_Request__c WHERE Id = :id
+        ];
+        System.assertEquals('Cancelled', cancelled.Status__c);
+        System.assertEquals('Coming to office for client visit', cancelled.Cancelled_Reason__c);
+        System.assertEquals(emp.Id, cancelled.Cancelled_By__c);
+        System.assertNotEquals(null, cancelled.Cancelled_Date__c);
+
+        // Verify cancelled request frees up the dates in checkOverlappingRequests
+        System.runAs(emp) {
+            Map<String, Object> overlapCheck = WFH_Request.checkOverlappingRequests(futureMon, futureMon, emp.Id);
+            System.assertEquals(false, overlapCheck.get('hasOverlap'), 'Cancelled request should not cause overlap');
+        }
+    }
+
+    // =========================================================
+    // 24. Cancellation Validations
+    // =========================================================
+    @isTest
+    static void test_cancelWorkFromHomeRequest_Validations() {
+        User emp = getEmployee();
+        User mgr = getManager();
+
+        Date futureMon = nextMonday(Date.today().addDays(110));
+        Work_from_home_Request__c req = new Work_from_home_Request__c(
+            Start_Date__c = futureMon,
+            End_Date__c   = futureMon,
+            Reason__c     = 'Cancel validations'
+        );
+
+        String id;
+        System.runAs(emp) {
+            id = WFH_Request.submitWorkFromHomeRequest(req);
+        }
+
+        // 1. Another user trying to cancel
+        System.runAs(mgr) {
+            try {
+                WFH_Request.cancelWorkFromHomeRequest(id, 'Manager cannot cancel employee request');
+                System.assert(false, 'Expected exception for cancelling another user request');
+            } catch (AuraHandledException e) {
+                System.assert(e.getMessage().contains('only cancel your own') || e.getMessage().contains('Script-thrown'));
+            }
+        }
+
+        // 2. Successful cancellation
+        System.runAs(emp) {
+            WFH_Request.cancelWorkFromHomeRequest(id, 'First cancel');
+        }
+
+        // 3. Trying to cancel already cancelled request
+        System.runAs(emp) {
+            try {
+                WFH_Request.cancelWorkFromHomeRequest(id, 'Second cancel');
+                System.assert(false, 'Expected exception for already cancelled request');
+            } catch (AuraHandledException e) {
+                System.assert(e.getMessage().contains('already cancelled') || e.getMessage().contains('Script-thrown'));
+            }
+        }
+
+        // 4. Null ID
+        try {
+            WFH_Request.cancelWorkFromHomeRequest(null, 'Null test');
+            System.assert(false, 'Expected exception for null ID');
+        } catch (AuraHandledException e) {
+            System.assert(e.getMessage().contains('Request ID is required') || e.getMessage().contains('Script-thrown'));
+        }
+    }
+
+    // =========================================================
+    // 25. Approved WFH Full Revoke & Partial Remaining-Day Revoke
+    // =========================================================
+    @isTest
+    static void test_revokeApprovedWFH_FullAndPartial() {
+        User emp = getEmployee();
+        User mgr = getManager();
+
+        Date mon1 = nextMonday(Date.today().addDays(120));
+        Date fri1 = mon1.addDays(4);
+        Work_from_home_Request__c ongoing = buildWFH(emp.Id, mgr.Id, mon1, fri1, 'Approved', 'Manager', 5);
+        insert ongoing;
+
+        Date wed1 = mon1.addDays(2);
+
+        Date mon2 = nextMonday(Date.today().addDays(140));
+        Date tue2 = mon2.addDays(1);
+        Work_from_home_Request__c fullApproved = buildWFH(emp.Id, mgr.Id, mon2, tue2, 'Approved', 'Manager', 2);
+        insert fullApproved;
+
+        Test.startTest();
+        Map<String, Object> partialRes;
+        Map<String, Object> fullRes;
+        System.runAs(emp) {
+            partialRes = WFH_Request.revokeOrCancelWorkFromHomeRequest(
+                ongoing.Id,
+                'Attending client workshop Wed-Fri',
+                wed1
+            );
+            fullRes = WFH_Request.revokeOrCancelWorkFromHomeRequest(
+                fullApproved.Id,
+                'Full week in office',
+                mon2
+            );
+        }
+        Test.stopTest();
+
+        System.assertEquals(true, partialRes.get('success'));
+        System.assertEquals(true, partialRes.get('isRevoke'));
+        System.assertEquals(true, partialRes.get('isPartialRevoke'));
+        System.assertEquals(2, partialRes.get('keptDays'));
+        System.assertEquals(3, partialRes.get('revokedDays'));
+
+        Work_from_home_Request__c trimmed = [
+            SELECT Status__c, Start_Date__c, End_Date__c, Number_of_Days__c
+            FROM Work_from_home_Request__c WHERE Id = :ongoing.Id
+        ];
+        System.assertEquals('Approved', trimmed.Status__c, 'Used days Mon-Tue stay Approved');
+        System.assertEquals(mon1.addDays(1), trimmed.End_Date__c, 'Trimmed end date must be Tuesday');
+        System.assertEquals(2, Integer.valueOf(trimmed.Number_of_Days__c));
+
+        List<Work_from_home_Request__c> revokedAudits = [
+            SELECT Status__c, Start_Date__c, End_Date__c, Number_of_Days__c, Cancelled_Reason__c
+            FROM Work_from_home_Request__c
+            WHERE Employee__c = :emp.Id AND Start_Date__c = :wed1 AND Status__c = 'Cancelled'
+        ];
+        System.assertEquals(1, revokedAudits.size(), 'Revoked tail must create Cancelled audit record');
+        System.assertEquals(fri1, revokedAudits[0].End_Date__c);
+        System.assertEquals(3, Integer.valueOf(revokedAudits[0].Number_of_Days__c));
+
+        // Overlap check must allow re-applying for freed Wed-Fri while keeping Mon-Tue blocked
+        System.runAs(emp) {
+            Map<String, Object> freedCheck = WFH_Request.checkOverlappingRequests(wed1, fri1, emp.Id);
+            System.assertEquals(false, freedCheck.get('hasOverlap'), 'Revoked Wed-Fri dates must be freed');
+        }
+
+        System.assertEquals(true, fullRes.get('success'));
+        System.assertEquals(true, fullRes.get('isRevoke'));
+        System.assertEquals(false, fullRes.get('isPartialRevoke'));
+        Work_from_home_Request__c fullAfter = [
+            SELECT Status__c, Cancelled_Reason__c FROM Work_from_home_Request__c WHERE Id = :fullApproved.Id
+        ];
+        System.assertEquals('Cancelled', fullAfter.Status__c);
+        System.assertEquals('Full week in office', fullAfter.Cancelled_Reason__c);
+    }
+
+    // =========================================================
+    // 26. Revoke Past Date Validation
+    // =========================================================
+    @isTest
+    static void test_revokeApprovedWFH_PastDateBlocked() {
+        User emp = getEmployee();
+        User mgr = getManager();
+
+        Date mon = nextMonday(Date.today().addDays(160));
+        Work_from_home_Request__c req = buildWFH(emp.Id, mgr.Id, mon, mon.addDays(2), 'Approved', 'Manager', 3);
+        insert req;
+
+        System.runAs(emp) {
+            try {
+                WFH_Request.revokeOrCancelWorkFromHomeRequest(req.Id, 'Past test', Date.today().addDays(-1));
+                System.assert(false, 'Expected exception for past revoke effective date');
+            } catch (AuraHandledException e) {
+                System.assert(e.getMessage().contains('past') || e.getMessage().contains('Script-thrown'));
+            }
+        }
+    }
 }

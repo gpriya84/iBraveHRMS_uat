@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>EPS_Excluded__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Indicates EPS-1995 contribution is ₹0 for this payslip per EPFO norms (Opt-Out, Age >= 58, or Post-Sep-2014 joiner above PF ceiling without prior EPS).</description>
+    <label>EPS Excluded</label>
+    <trackFeedHistory>false</trackFeedHistory>
+    <trackHistory>false</trackHistory>
+    <type>Checkbox</type>
+</CustomField>

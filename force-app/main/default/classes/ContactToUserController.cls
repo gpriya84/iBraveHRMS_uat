@@ -123,7 +123,8 @@ public with sharing class ContactToUserController {
                        Date_of_Joining__c, Number_of_Children__c, Marital_Status__c,
                        Employee_Id__c, Manager__c, Employment_Status__c,
                        Probations_End_Date__c, Is_Probation__c, Mode_of_Work__c,
-                       GenderIdentity, Birthdate, User_Designation__c,User_Department__c
+                       GenderIdentity, Birthdate, User_Designation__c,User_Department__c,
+                       Internship_Start_Date__c, Internship_End_Date__c
                 FROM Contact 
                 WHERE Id = :contactId 
                 LIMIT 1
@@ -204,7 +205,8 @@ public with sharing class ContactToUserController {
                        Date_of_Joining__c, Number_of_Children__c, Marital_Status__c,
                        Employee_Id__c, Manager__c, Employment_Status__c,
                        Probations_End_Date__c, Is_Probation__c, Mode_of_Work__c,
-                       GenderIdentity, Birthdate, User_Designation__c,User_Department__c
+                       GenderIdentity, Birthdate, User_Designation__c,User_Department__c,
+                       Internship_Start_Date__c, Internship_End_Date__c
                 FROM Contact 
                 WHERE Id = :contactId 
                 LIMIT 1
@@ -328,6 +330,14 @@ public with sharing class ContactToUserController {
             // Store Contact User Type on User (create this field on User object)
             if (String.isNotBlank(con.Employee_Category__c)) {
                 newUser.Employee_Category__c = con.Employee_Category__c;
+            }
+            
+            // Map Internship Dates to User
+            if (con.Internship_Start_Date__c != null) {
+                newUser.Internship_Start_Date__c = con.Internship_Start_Date__c;
+            }
+            if (con.Internship_End_Date__c != null) {
+                newUser.Internship_End_Date__c = con.Internship_End_Date__c;
             }
             
             // Insert User

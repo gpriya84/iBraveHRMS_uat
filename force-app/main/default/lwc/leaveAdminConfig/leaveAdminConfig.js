@@ -1144,13 +1144,20 @@ handleClearFilters() {
             });
             
             const fileName = `Leave_Balance_Matrix_${this.matrixSelectedMonth}_${this.matrixSelectedYear}.csv`;
+            const universalBOM = '\uFEFF';
+            const blob = new Blob([universalBOM + csv], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
             const element = document.createElement('a');
-            element.setAttribute('href', 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv));
-            element.setAttribute('download', fileName);
+            element.href = url;
+            element.download = fileName;
             element.style.display = 'none';
             document.body.appendChild(element);
             element.click();
             document.body.removeChild(element);
+
+            setTimeout(() => {
+                URL.revokeObjectURL(url);
+            }, 500);
             
             this.showToast('Success', 'CSV file downloaded successfully', 'success');
         } catch (error) {

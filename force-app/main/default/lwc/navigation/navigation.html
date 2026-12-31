@@ -53,7 +53,7 @@
                         </div>
 
                         <footer class="slds-modal__footer">
-                            <lightning-button variant="brand" label="Check In Now" onclick={closePopup}>
+                            <lightning-button variant="brand" label="Check In Now" onclick={handleCheckInNow}>
                             </lightning-button>
                         </footer>
                     </div>
@@ -186,7 +186,9 @@
                 </div>
 
             </div>
+  
 
+            
 
             <!-- Navigation Tabs -->
             <div class="tab-container">
@@ -241,15 +243,58 @@
                         </div>
                     </template>
 
-                    <!-- Payslip Tab -->
+                    <!-- Payroll & Tax Tab (Employee View) -->
                     <template if:true={isPayslipActive}>
                         <div class="tab-panel">
-                            <div class="content-placeholder">
-                                <lightning-icon icon-name="utility:currency" size="large" class="placeholder-icon">
-                                </lightning-icon>
-                                <h3>Payslip & Salary</h3>
-                                <p>Access your payslips and salary information</p>
+                            <!-- Clean Sub-Tabs: My Payslips vs Tax & Investments vs My Loans & Advances -->
+                            <div class="subtab-nav-wrapper slds-m-bottom_medium">
+                                <div class="subtab-pill-group">
+                                    <button class={payrollPayslipsSubTabClass} data-tab="payslips" onclick={handlePayrollSubTab}>
+                                        <lightning-icon icon-name="standard:service_report" size="x-small" class="slds-m-right_xx-small"></lightning-icon>
+                                        My Payslips
+                                    </button>
+                                    <button class={payrollTaxSubTabClass} data-tab="tax" onclick={handlePayrollSubTab}>
+                                        <lightning-icon icon-name="standard:form" size="x-small" class="slds-m-right_xx-small"></lightning-icon>
+                                        Tax &amp; Investments
+                                    </button>
+                                    <button class={payrollLoansSubTabClass} data-tab="loans" onclick={handlePayrollSubTab}>
+                                        <lightning-icon icon-name="standard:currency" size="x-small" class="slds-m-right_xx-small"></lightning-icon>
+                                        My Loans &amp; Advances
+                                    </button>
+                                    <button class={payrollBankSubTabClass} data-tab="bank" onclick={handlePayrollSubTab}>
+                                        <lightning-icon icon-name="standard:account" size="x-small" class="slds-m-right_xx-small"></lightning-icon>
+                                        My Bank Details
+                                    </button>
+                                </div>
                             </div>
+
+                            <!-- Payslips Sub-Tab -->
+                            <template if:true={isPayrollPayslipsSubTab}>
+                                <div class="dashboard-card">
+                                    <c-hrms-my-payslips></c-hrms-my-payslips>
+                                </div>
+                            </template>
+
+                            <!-- Tax Declaration Sub-Tab -->
+                            <template if:true={isPayrollTaxSubTab}>
+                                <div class="dashboard-card">
+                                    <c-hrms-tax-declaration-form></c-hrms-tax-declaration-form>
+                                </div>
+                            </template>
+
+                            <!-- My Loans & Advances Sub-Tab -->
+                            <template if:true={isPayrollLoansSubTab}>
+                                <div class="dashboard-card">
+                                    <c-hrms-my-loans></c-hrms-my-loans>
+                                </div>
+                            </template>
+
+                            <!-- My Bank Details Sub-Tab -->
+                            <template if:true={isPayrollBankSubTab}>
+                                <div class="dashboard-card">
+                                    <c-hrms-my-bank-details></c-hrms-my-bank-details>
+                                </div>
+                            </template>
                         </div>
                     </template>
 

@@ -1,0 +1,164 @@
+<apex:page controller="FnFSettlementPDFController" renderAs="pdf" applyBodyTag="false" standardStylesheets="false" showHeader="false">
+<html>
+<head>
+    <style>
+        @page { size: A4; margin: 14mm; }
+        body { font-family: Helvetica, Arial, sans-serif; font-size: 10pt; color: #1e293b; line-height: 1.4; }
+        .header { background-color: #0f172a; color: #ffffff; padding: 14px 18px; margin-bottom: 14px; }
+        .header h1 { margin: 0; font-size: 15pt; font-weight: bold; }
+        .header p { margin: 3px 0 0 0; font-size: 9pt; color: #cbd5e1; }
+        .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+        .meta-table td { padding: 5px 8px; border: 1px solid #cbd5e1; font-size: 9pt; }
+        .meta-label { background-color: #f8fafc; font-weight: bold; width: 22%; color: #475569; }
+        .section-title { font-size: 11pt; font-weight: bold; color: #0f172a; border-bottom: 2px solid #cbd5e1; padding-bottom: 3px; margin: 12px 0 6px 0; }
+        .split-table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
+        .split-table th { background-color: #1e3a8a; color: #ffffff; padding: 6px 8px; font-size: 9.5pt; text-align: left; border: 1px solid #1e3a8a; }
+        .split-table td { padding: 6px 8px; border: 1px solid #cbd5e1; font-size: 9pt; }
+        .amt { text-align: right; font-weight: bold; }
+        .total-row td { background-color: #f1f5f9; font-weight: bold; font-size: 9.5pt; }
+        .net-box { border: 2px solid #059669; background-color: #ecfdf5; padding: 12px 16px; margin: 12px 0; }
+        .net-box.rec { border-color: #dc2626; background-color: #fef2f2; }
+        .net-title { font-size: 10pt; font-weight: bold; color: #065f46; }
+        .net-box.rec .net-title { color: #991b1b; }
+        .net-val { font-size: 16pt; font-weight: bold; color: #047857; margin-top: 2px; }
+        .net-box.rec .net-val { color: #b91c1c; }
+        .policy-note { font-size: 8.5pt; color: #64748b; border-left: 3px solid #94a3b8; padding-left: 8px; margin-top: 10px; }
+        .sign-table { width: 100%; margin-top: 28px; border-collapse: collapse; }
+        .sign-table td { width: 50%; vertical-align: bottom; font-size: 9pt; padding-top: 24px; }
+    </style>
+</head>
+<body>
+    <apex:outputPanel layout="block" rendered="{!NOT(hasAccess)}" style="padding: 24px; border: 2px solid #cc0000; color: #cc0000; font-weight: bold; text-align: center; font-size: 14px;">
+        Access Denied: You do not have permission to view this Full &amp; Final Exit Settlement.
+    </apex:outputPanel>
+    <apex:outputPanel layout="none" rendered="{!hasAccess}">
+    <div class="header">
+        <h1>Quadrobay Technologies Pvt Ltd &mdash; Full &amp; Final Exit Settlement Statement</h1>
+        <p>Settlement Ref: {!settlement.Name} &bull; Status: {!settlement.Status__c} &bull; Generated: {!generatedDate}</p>
+    </div>
+
+    <table class="meta-table">
+        <tr>
+            <td class="meta-label">Employee Name</td>
+            <td>{!settlement.Employee__r.Name}</td>
+            <td class="meta-label">Employee ID</td>
+            <td>{!settlement.Employee__r.Employee_Id__c}</td>
+        </tr>
+        <tr>
+            <td class="meta-label">Department</td>
+            <td>{!settlement.Employee__r.User_Department__c}</td>
+            <td class="meta-label">PAN Number</td>
+            <td>{!settlement.Employee__r.PAN_Number__c}</td>
+        </tr>
+        <tr>
+            <td class="meta-label">Date of Joining</td>
+            <td><apex:outputText value="{0,date,dd-MMM-yyyy}"><apex:param value="{!settlement.Employee__r.Date_of_joining__c}"/></apex:outputText></td>
+            <td class="meta-label">Resignation Date</td>
+            <td><apex:outputText value="{0,date,dd-MMM-yyyy}"><apex:param value="{!settlement.Resignation_Date__c}"/></apex:outputText></td>
+        </tr>
+        <tr>
+            <td class="meta-label">Last Working Day</td>
+            <td><apex:outputText value="{0,date,dd-MMM-yyyy}"><apex:param value="{!settlement.Exit_Date__c}"/></apex:outputText></td>
+            <td class="meta-label">Daily Rate Basis</td>
+            <td>{!settlement.Daily_Rate_Basis__c}</td>
+        </tr>
+    </table>
+
+    <div class="section-title">Notice Period Summary (90-Day Company Policy &mdash; Clause 12.1)</div>
+    <table class="meta-table">
+        <tr>
+            <td class="meta-label">Required Notice</td>
+            <td>{!settlement.Notice_Required_Days__c} Days</td>
+            <td class="meta-label">Notice Served</td>
+            <td>{!settlement.Notice_Served_Days__c} Days</td>
+        </tr>
+        <tr>
+            <td class="meta-label">Management Waiver</td>
+            <td>{!settlement.Notice_Waived_Days__c} Days</td>
+            <td class="meta-label">Notice Shortfall</td>
+            <td><strong>{!settlement.Notice_Shortfall_Days__c} Days</strong></td>
+        </tr>
+    </table>
+
+    <div class="section-title">Earnings &amp; Set-Off / Recovery Breakdown</div>
+    <table class="split-table">
+        <thead>
+            <tr>
+                <th style="width: 65%;">Settlement Component</th>
+                <th style="width: 35%; text-align: right;">Amount (INR)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td>Final Month Withheld Salary ({!settlement.Held_Payslip__r.Name})</td>
+                <td class="amt">Rs. {!settlement.Held_Salary_Amount__c}</td>
+            </tr>
+            <tr>
+                <td>Earned Leave (EL) Encashment &mdash; {!settlement.EL_Encash_Days__c} Days (Max 45 Days Cap)</td>
+                <td class="amt">Rs. {!settlement.EL_Encashment_Amount__c}</td>
+            </tr>
+            <tr>
+                <td>Statutory Gratuity ({!settlement.Gratuity_Years__c} Completed Years)</td>
+                <td class="amt">Rs. {!settlement.Gratuity_Amount__c}</td>
+            </tr>
+            <tr>
+                <td>Other Payables / Bonus / Reimbursements</td>
+                <td class="amt">Rs. {!settlement.Other_Payables_Amount__c}</td>
+            </tr>
+            <tr class="total-row">
+                <td>Total Gross Settlement Earnings (A)</td>
+                <td class="amt">Rs. {!settlement.Total_Earnings__c}</td>
+            </tr>
+            <tr>
+                <td>Less: Notice Period Shortfall Recovery ({!settlement.Notice_Shortfall_Days__c} Days &mdash; Clause 12.1)</td>
+                <td class="amt">(-) Rs. {!settlement.Notice_Recovery_Amount__c}</td>
+            </tr>
+            <tr>
+                <td>Less: Outstanding Employee Loan &amp; Advance Recovery</td>
+                <td class="amt">(-) Rs. {!settlement.Loan_Recovery_Amount__c}</td>
+            </tr>
+            <tr>
+                <td>Less: Asset Damage / Other Recoveries</td>
+                <td class="amt">(-) Rs. {!settlement.Asset_Recovery_Amount__c}</td>
+            </tr>
+            <tr>
+                <td>Less: Tax Deducted at Source (TDS)</td>
+                <td class="amt">(-) Rs. {!settlement.TDS_Amount__c}</td>
+            </tr>
+            <tr class="total-row">
+                <td>Total Set-Offs &amp; Recoveries (B)</td>
+                <td class="amt">(-) Rs. {!settlement.Total_Recoveries__c}</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="net-box {!IF(isPayableToEmployee, '', 'rec')}">
+        <div class="net-title">
+            {!IF(isPayableToEmployee, 'NET FULL & FINAL SETTLEMENT PAYABLE TO EMPLOYEE (A - B)', 'NET NOTICE / DUES RECOVERABLE FROM EMPLOYEE (CLAUSE 12.1 SET-OFF)')}
+        </div>
+        <div class="net-val">Rs. {!absNetAmount}</div>
+    </div>
+
+    <div class="policy-note">
+        <strong>Remarks:</strong> {!settlement.Remarks__c}<br/>
+        Issued pursuant to Company Policy Clause 12.1 (90-day notice period &amp; set-off against dues) and Earned Leave Encashment Policy (EL only, max 45 days after 1 year of continuous service).
+    </div>
+
+    <table class="sign-table">
+        <tr>
+            <td>
+                _______________________________<br/>
+                <strong>HR &amp; Payroll Authorization</strong><br/>
+                Approved By: {!settlement.Approved_By__r.Name}
+            </td>
+            <td style="text-align: right;">
+                _______________________________<br/>
+                <strong>Employee Acceptance</strong><br/>
+                {!settlement.Employee__r.Name} ({!settlement.Employee__r.Employee_Id__c})
+            </td>
+        </tr>
+    </table>
+    </apex:outputPanel>
+</body>
+</html>
+</apex:page>

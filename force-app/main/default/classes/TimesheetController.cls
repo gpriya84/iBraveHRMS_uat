@@ -1,5 +1,27 @@
 public without sharing class TimesheetController {
 
+    private static final Set<String> LOCKED_APPROVAL_STATUSES = new Set<String>{
+        'Submitted',
+        'WH Entry - Requested',
+        'Approved',
+        'WH Entry - Approved'
+    };
+
+    private static void validateEntryMutable(TimesheetEntry__c te, String actionLabel) {
+        if (te != null && LOCKED_APPROVAL_STATUSES.contains(te.Approval_Status__c)) {
+            throw newAuraException(
+                'Cannot ' + actionLabel + ' a timesheet entry with status "' + te.Approval_Status__c +
+                '". Only Draft or Rejected entries can be modified.'
+            );
+        }
+    }
+
+    public static AuraHandledException newAuraException(String message) {
+        AuraHandledException e = new AuraHandledException(message);
+        e.setMessage(message);
+        return e;
+    }
+
     /* =====================================================================================
        1.  GET PROJECTS ASSIGNED TO LOGGED-IN USER
     ===================================================================================== */
@@ -214,8 +236,18 @@ System.debug('Assigning Manager__c to: ' + ManagerId);
             }
         }
 
-        if (te.Approval_Status__c == null)
+        Set<Date> holidayDates = getActiveHolidayDates(entryDate, entryDate);
+        Boolean isWH = isWeekendOrHolidayDate(entryDate, holidayDates);
+        if (isWH) {
+            te.Approval_Status__c = 'WH Entry - Requested';
+            te.Approval_Token_WH__c = generateWHToken();
+            te.Token_Expiry_WH__c = DateTime.now().addDays(100);
+        } else if (te.Approval_Status__c == null) {
             te.Approval_Status__c = 'Draft';
+        }
+
+        // Enforce Approved/Pending Full-Day & Half-Day (max 5 hrs) leave restrictions server-side
+        validateLeaveRestrictions(UserInfo.getUserId(), new List<TimesheetEntry__c>{ te }, null);
 
         // Billing Status Auto Lookup
         if (te.Billing_Status__c == null && te.Project__c != null) {
@@ -232,6 +264,9 @@ System.debug('Assigning Manager__c to: ' + ManagerId);
         }
 
         insert te;
+        if (isWH) {
+            TimesheetApprovalService.sendBatchWHEntryApprovalEmail(new List<Id>{ te.Id });
+        }
         return te.Id;
     }
 
@@ -251,7 +286,7 @@ public static Set<String> getValidBillingStatuses() {
     public static List<Id> createMultipleTimesheetEntriesWithUser(List<Map<String, Object>> rows, Id userId) {
         try {
             if (rows == null || rows.isEmpty()) {
-                throw new AuraHandledException('No entries provided.');
+                throw newAuraException('No entries provided.');
             }
             System.debug('rows for user ' + userId + ': ' + rows);
             System.debug('rows'+rows);
@@ -266,13 +301,13 @@ public static Set<String> getValidBillingStatuses() {
 
         for (Map<String, Object> r : rows) {
             if (!r.containsKey('Date__c') || r.get('Date__c') == null) {
-                throw new AuraHandledException('Each row must include Date__c.');
+                throw newAuraException('Each row must include Date__c.');
             }
             Date entryDate;
             try {
                 entryDate = Date.valueOf((String) r.get('Date__c'));
             } catch (Exception ex) {
-                throw new AuraHandledException('Invalid date format in one of the rows: ' + r.get('Date__c'));
+                throw newAuraException('Invalid date format in one of the rows: ' + r.get('Date__c'));
             }
 
             Integer wk = getWeekNumber(entryDate);
@@ -353,7 +388,20 @@ Id ManagerId = getManagerForUser(userId);
             }
         }
 
-        // 5) Build TimesheetEntry__c records
+        // 5) Build TimesheetEntry__c records (auto-tag Weekend / Holiday entries as WH Entry - Requested)
+        Date minEntryDt = null;
+        Date maxEntryDt = null;
+        for (Map<String, Object> r : rows) {
+            Date ed = Date.valueOf((String) r.get('Date__c'));
+            if (minEntryDt == null || ed < minEntryDt) minEntryDt = ed;
+            if (maxEntryDt == null || ed > maxEntryDt) maxEntryDt = ed;
+        }
+        Set<Date> batchHolidayDates = (minEntryDt != null && maxEntryDt != null)
+            ? getActiveHolidayDates(minEntryDt, maxEntryDt)
+            : new Set<Date>();
+        String sharedWhToken = generateWHToken();
+        Datetime sharedWhExpiry = DateTime.now().addDays(100);
+
         List<TimesheetEntry__c> toInsertEntries = new List<TimesheetEntry__c>();
 
         for (Map<String, Object> r : rows) {
@@ -364,7 +412,7 @@ Id ManagerId = getManagerForUser(userId);
 
             Timesheet__c parent = timesheetByKey.get(key);
             if (parent == null) {
-                throw new AuraHandledException('Internal error: missing timesheet for week ' + wk + ' year ' + yr);
+                throw newAuraException('Internal error: missing timesheet for week ' + wk + ' year ' + yr);
             }
 
             TimesheetEntry__c te = new TimesheetEntry__c();
@@ -387,8 +435,14 @@ Id ManagerId = getManagerForUser(userId);
                 }
             }
 
-            // default approval status
-            if (te.Approval_Status__c == null) te.Approval_Status__c = 'Draft';
+            Boolean isWHRow = isWeekendOrHolidayDate(entryDate, batchHolidayDates);
+            if (isWHRow) {
+                te.Approval_Status__c = 'WH Entry - Requested';
+                te.Approval_Token_WH__c = sharedWhToken;
+                te.Token_Expiry_WH__c = sharedWhExpiry;
+            } else if (te.Approval_Status__c == null) {
+                te.Approval_Status__c = 'Draft';
+            }
 
             // Billing Status Auto Lookup
             if (te.Billing_Status__c == null && te.Project__c != null && paByProject.containsKey(te.Project__c)) {
@@ -404,19 +458,33 @@ Id ManagerId = getManagerForUser(userId);
         }
 
         if (toInsertEntries.isEmpty()) {
-            throw new AuraHandledException('No valid entries to insert.');
+            throw newAuraException('No valid entries to insert.');
         }
+
+        // Enforce Approved/Pending Full-Day & Half-Day (max 5 hrs) leave restrictions server-side (bulk across batch)
+        validateLeaveRestrictions(userId, toInsertEntries, null);
 
         // 6) Insert entries in bulk
         insert toInsertEntries;
 
-        // 7) Return inserted Ids
+        // 7) Send batch Weekend/Holiday pre-approval email if any WH entries were created
+        List<Id> whEntryIds = new List<Id>();
         List<Id> ids = new List<Id>();
-        for (TimesheetEntry__c t : toInsertEntries) ids.add(t.Id);
+        for (TimesheetEntry__c t : toInsertEntries) {
+            ids.add(t.Id);
+            if (t.Approval_Status__c == 'WH Entry - Requested') {
+                whEntryIds.add(t.Id);
+            }
+        }
+        if (!whEntryIds.isEmpty()) {
+            TimesheetApprovalService.sendBatchWHEntryApprovalEmail(whEntryIds);
+        }
 
         return ids;
+    } catch (AuraHandledException e) {
+        throw e;
     } catch (Exception e) {
-        throw new AuraHandledException('Failed to create timesheet entries: ' + e.getMessage());
+        throw newAuraException('Failed to create timesheet entries: ' + e.getMessage());
     }
 }
 
@@ -429,14 +497,16 @@ Id ManagerId = getManagerForUser(userId);
       Id entryId = (Id) fields.get('Id');
 
 TimesheetEntry__c te = [
-    SELECT Id, Date__c, Project__c, Approval_Status__c, Billing_Status__c,Status__c
+    SELECT Id, Date__c, Project__c, Approval_Status__c, Billing_Status__c, Status__c,
+           Total_Hours__c, Regular_Hours__c, Start_Time__c, End_Time__c, Timesheet__r.Employee__c
     FROM TimesheetEntry__c
     WHERE Id = :entryId
 ];
+        validateEntryMutable(te, 'edit');
 
 
         for (String key : fields.keySet()) {
-            if (key == 'Id' || key == 'Timesheet__c') continue;
+            if (key == 'Id' || key == 'Timesheet__c' || key == 'Approval_Status__c') continue;
 
             if (key == 'Date__c') {
                 te.Date__c = Date.valueOf((String)fields.get(key));
@@ -455,6 +525,12 @@ TimesheetEntry__c te = [
             }
         }
 
+        // Enforce Approved/Pending Full-Day & Half-Day (max 5 hrs) leave restrictions server-side (exclude current entry)
+        Id empId = (te.Timesheet__r != null && te.Timesheet__r.Employee__c != null)
+            ? te.Timesheet__r.Employee__c
+            : UserInfo.getUserId();
+        validateLeaveRestrictions(empId, new List<TimesheetEntry__c>{ te }, new Set<Id>{ te.Id });
+
         update te;
         return te.Id;
     }
@@ -465,19 +541,32 @@ TimesheetEntry__c te = [
     ===================================================================================== */
     @AuraEnabled
     public static Id deleteTimesheetEntry(Id entryId) {
-        delete [SELECT Id FROM TimesheetEntry__c WHERE Id = :entryId LIMIT 1];
+        if (entryId == null) {
+            throw newAuraException('Entry Id is required.');
+        }
+        List<TimesheetEntry__c> rows = [
+            SELECT Id, Approval_Status__c
+            FROM TimesheetEntry__c
+            WHERE Id = :entryId
+            LIMIT 1
+        ];
+        if (rows.isEmpty()) {
+            throw newAuraException('Timesheet entry not found.');
+        }
+        validateEntryMutable(rows[0], 'delete');
+        delete rows[0];
         return entryId;
     }
 
 
     /* =====================================================================================
-       7. GET WEEKLY ENTRIES (Mon–Fri)
+       7. GET WEEKLY ENTRIES (Mon–Sun so weekend entries are visible & submittable)
     ===================================================================================== */
     @AuraEnabled(cacheable=true)
     public static List<TimesheetEntry__c> getEntriesForWeek(Integer weekNumber, Integer year) {
 
         Date weekStart = getWeekStartDate(weekNumber, year);
-        Date weekEnd = weekStart.addDays(4);
+        Date weekEnd = weekStart.addDays(6);
 
         return [
             SELECT Id, Date__c, Project__c, Project__r.Name,
@@ -620,7 +709,7 @@ public static Map<String, Object> submitWeeklyEntriesForApprovalold(Integer week
             List<TimesheetEntry__c> weekEntries = getEntriesForWeek(weekNumber, year);
             
             if (weekEntries.isEmpty()) {
-                throw new AuraHandledException('No timesheet entries found for the selected week.');
+                throw newAuraException('No timesheet entries found for the selected week.');
             }
 
             // Separate entries by submission status
@@ -633,7 +722,7 @@ public static Map<String, Object> submitWeeklyEntriesForApprovalold(Integer week
             }
 
             if (toSubmit.isEmpty()) {
-                throw new AuraHandledException('All entries are already submitted or approved.');
+                throw newAuraException('All entries are already submitted or approved.');
             }
 
             // Update all entries to Submitted status
@@ -674,8 +763,10 @@ update sheet;
             
             return response;
 
+        } catch (AuraHandledException e) {
+            throw e;
         } catch (Exception e) {
-            throw new AuraHandledException(e.getMessage());
+            throw newAuraException(e.getMessage());
         }
 
     }
@@ -685,8 +776,10 @@ public static Map<String, Object> submitWeeklyEntriesForApproval(Integer weekNum
     try {
         // Call the new approval service that handles email notifications
         return TimesheetApprovalService.sendApprovalRequestToManager(weekNumber, year);
+    } catch (AuraHandledException e) {
+        throw e;
     } catch (Exception e) {
-        throw new AuraHandledException(e.getMessage());
+        throw newAuraException(e.getMessage());
     }
 }
 // ------- Check Weekly Submission Status -------
@@ -702,16 +795,17 @@ public static Map<String, Object> submitWeeklyEntriesForApproval(Integer weekNum
             canSubmit = false;
         } else {
             for (TimesheetEntry__c entry : entries) {
-                if (entry.Approval_Status__c == 'Submitted' || entry.Approval_Status__c == 'Approved') {
+                String st = entry.Approval_Status__c;
+                if (st == 'Submitted' || st == 'Approved' || st == 'WH Entry - Approved' || st == 'WH Entry - Requested') {
                     anySubmitted = true;
                 }
                 
-                // New Logic: Can submit if there's at least one Draft or Rejected entry
-                if (entry.Approval_Status__c == 'Draft' || entry.Approval_Status__c == 'Rejected') {
+                // Can submit if there is at least one Draft or Rejected entry (including stuck weekend drafts)
+                if (st == 'Draft' || st == 'Rejected' || st == null) {
                     canSubmit = true;
                 }
                 
-                if (entry.Approval_Status__c != 'Submitted' && entry.Approval_Status__c != 'Approved') {
+                if (st != 'Submitted' && st != 'Approved' && st != 'WH Entry - Approved') {
                     allSubmitted = false;
                 }
             }
@@ -848,4 +942,242 @@ private static Map<String, Object> calculateStatsForPeriod(Id userId, Date start
     
     return stats;
 }
+
+    /* =====================================================================================
+       Weekend / Holiday Helpers + Restricted Dates Validation (Restored for LWC)
+    ===================================================================================== */
+    public static Set<Date> getActiveHolidayDates(Date startDate, Date endDate) {
+        Set<Date> dates = new Set<Date>();
+        if (startDate == null || endDate == null) return dates;
+        for (Holiday__c h : [
+            SELECT Holiday_Date__c
+            FROM Holiday__c
+            WHERE Is_Active__c = true
+              AND Holiday_Date__c >= :startDate
+              AND Holiday_Date__c <= :endDate
+        ]) {
+            if (h.Holiday_Date__c != null) dates.add(h.Holiday_Date__c);
+        }
+        return dates;
+    }
+
+    public static Boolean isWeekendOrHolidayDate(Date d, Set<Date> holidayDates) {
+        if (d == null) return false;
+        Integer dayNum = Integer.valueOf(Datetime.newInstance(d, Time.newInstance(0, 0, 0, 0)).format('u'));
+        return (dayNum == 6 || dayNum == 7 || (holidayDates != null && holidayDates.contains(d)));
+    }
+
+    public static String generateWHToken() {
+        return EncodingUtil.convertToHex(Crypto.generateAesKey(128));
+    }
+
+    private static final Decimal MAX_HALF_DAY_HOURS = 5.0;
+
+    private static Decimal getEntryEffectiveHours(TimesheetEntry__c te) {
+        if (te == null) return 0;
+        if (te.Total_Hours__c != null && te.Total_Hours__c > 0) {
+            return te.Total_Hours__c;
+        }
+        if (te.Regular_Hours__c != null && te.Regular_Hours__c > 0) {
+            return te.Regular_Hours__c;
+        }
+        if (te.Start_Time__c != null && te.End_Time__c != null) {
+            Integer startMins = te.Start_Time__c.hour() * 60 + te.Start_Time__c.minute();
+            Integer endMins = te.End_Time__c.hour() * 60 + te.End_Time__c.minute();
+            if (endMins > startMins) {
+                return (Decimal.valueOf(endMins - startMins) / 60).setScale(2);
+            }
+        }
+        return 0;
+    }
+
+    private class DateLeaveSummary {
+        Boolean isFullDay = false;
+        Boolean isHalfDay = false;
+        String status = '';
+        String halfDayType = '';
+        Set<String> halfTypes = new Set<String>();
+    }
+
+    private static Map<Date, DateLeaveSummary> buildLeaveSummaryByDate(Id userId, Date minDate, Date maxDate) {
+        Map<Date, DateLeaveSummary> summaryByDate = new Map<Date, DateLeaveSummary>();
+        if (userId == null || minDate == null || maxDate == null) return summaryByDate;
+
+        for (Leave_Request__c lr : [
+            SELECT Start_Date__c, End_Date__c, Status__c, Is_Half_Day__c, Half_Day_Type__c
+            FROM Leave_Request__c
+            WHERE Employee__c = :userId
+              AND Status__c IN ('Approved', 'Pending')
+              AND Start_Date__c <= :maxDate
+              AND End_Date__c >= :minDate
+        ]) {
+            Date s = lr.Start_Date__c < minDate ? minDate : lr.Start_Date__c;
+            Date e = lr.End_Date__c > maxDate ? maxDate : lr.End_Date__c;
+            String st = String.isNotBlank(lr.Status__c) ? lr.Status__c : 'Pending';
+            Boolean isHalf = (lr.Is_Half_Day__c == true);
+            String halfType = String.isNotBlank(lr.Half_Day_Type__c) ? lr.Half_Day_Type__c : 'Half Day';
+
+            for (Date d = s; d <= e; d = d.addDays(1)) {
+                DateLeaveSummary info = summaryByDate.get(d);
+                if (info == null) {
+                    info = new DateLeaveSummary();
+                    summaryByDate.put(d, info);
+                }
+                if (!isHalf) {
+                    info.isFullDay = true;
+                    // Prefer showing Approved status if both Approved and Pending exist
+                    if (info.status != 'Approved') info.status = st;
+                } else {
+                    info.isHalfDay = true;
+                    info.halfTypes.add(halfType);
+                    if (info.status != 'Approved') info.status = st;
+                    info.halfDayType = halfType;
+                    // If both First Half & Second Half are taken on the same date, treat as Full Day
+                    if (info.halfTypes.size() >= 2) {
+                        info.isFullDay = true;
+                    }
+                }
+            }
+        }
+        return summaryByDate;
+    }
+
+    private static void validateLeaveRestrictions(
+        Id userId,
+        List<TimesheetEntry__c> candidateEntries,
+        Set<Id> excludeEntryIds
+    ) {
+        if (userId == null || candidateEntries == null || candidateEntries.isEmpty()) return;
+
+        Date minDate = null;
+        Date maxDate = null;
+        Map<Date, Decimal> incomingHoursByDate = new Map<Date, Decimal>();
+
+        for (TimesheetEntry__c te : candidateEntries) {
+            if (te == null || te.Date__c == null) continue;
+            if (minDate == null || te.Date__c < minDate) minDate = te.Date__c;
+            if (maxDate == null || te.Date__c > maxDate) maxDate = te.Date__c;
+            Decimal prev = incomingHoursByDate.containsKey(te.Date__c) ? incomingHoursByDate.get(te.Date__c) : 0;
+            incomingHoursByDate.put(te.Date__c, prev + getEntryEffectiveHours(te));
+        }
+        if (minDate == null || maxDate == null) return;
+
+        Map<Date, DateLeaveSummary> leaveMap = buildLeaveSummaryByDate(userId, minDate, maxDate);
+        if (leaveMap.isEmpty()) return;
+
+        // 1) Block Approved & Pending Full-Day leaves immediately
+        Set<Date> halfDayDatesToCheck = new Set<Date>();
+        for (Date d : incomingHoursByDate.keySet()) {
+            DateLeaveSummary info = leaveMap.get(d);
+            if (info == null) continue;
+            if (info.isFullDay) {
+                String stLabel = info.status.toLowerCase();
+                throw newAuraException(
+                    'Cannot log timesheet entry on ' + String.valueOf(d) +
+                    ': you have a' + (stLabel == 'approved' ? 'n ' : ' ') + stLabel +
+                    ' full-day leave on this date.'
+                );
+            } else if (info.isHalfDay) {
+                halfDayDatesToCheck.add(d);
+            }
+        }
+
+        if (halfDayDatesToCheck.isEmpty()) return;
+
+        // 2) For Half-Day leaves (First Half / Second Half, Approved or Pending), cap total logged hours at 5 hrs/day
+        Set<Id> excluded = excludeEntryIds != null ? excludeEntryIds : new Set<Id>();
+        Map<Date, Decimal> existingHoursByDate = new Map<Date, Decimal>();
+        for (TimesheetEntry__c ex : [
+            SELECT Id, Date__c, Total_Hours__c, Regular_Hours__c, Start_Time__c, End_Time__c
+            FROM TimesheetEntry__c
+            WHERE Timesheet__r.Employee__c = :userId
+              AND Date__c IN :halfDayDatesToCheck
+              AND Id NOT IN :excluded
+        ]) {
+            Decimal prev = existingHoursByDate.containsKey(ex.Date__c) ? existingHoursByDate.get(ex.Date__c) : 0;
+            existingHoursByDate.put(ex.Date__c, prev + getEntryEffectiveHours(ex));
+        }
+
+        for (Date d : halfDayDatesToCheck) {
+            DateLeaveSummary info = leaveMap.get(d);
+            Decimal existingHrs = existingHoursByDate.containsKey(d) ? existingHoursByDate.get(d) : 0;
+            Decimal incomingHrs = incomingHoursByDate.get(d);
+            Decimal totalForDay = (existingHrs + incomingHrs).setScale(2);
+            if (totalForDay > MAX_HALF_DAY_HOURS) {
+                String stLabel = info.status.toLowerCase();
+                String article = (stLabel == 'approved') ? 'an ' : 'a ';
+                throw newAuraException(
+                    'Cannot log more than 5 hours on ' + String.valueOf(d) +
+                    ' because you have ' + article + stLabel + ' half-day leave (' + info.halfDayType + '). ' +
+                    'Already logged: ' + existingHrs.setScale(2) + ' hrs; requested: ' + incomingHrs.setScale(2) +
+                    ' hrs (max 5 hrs allowed).'
+                );
+            }
+        }
+    }
+
+    @AuraEnabled(cacheable=false)
+    public static Map<String, Object> getRestrictedDatesForWeek(Integer weekNumber, Integer year) {
+        Date weekStart = getWeekStartDate(weekNumber, year);
+        Date weekEnd = weekStart.addDays(6);
+
+        List<Date> holidayList = new List<Date>();
+        for (Holiday__c h : [
+            SELECT Holiday_Date__c FROM Holiday__c
+            WHERE Is_Active__c = true AND Holiday_Date__c >= :weekStart AND Holiday_Date__c <= :weekEnd
+        ]) {
+            if (h.Holiday_Date__c != null) holidayList.add(h.Holiday_Date__c);
+        }
+
+        List<Date> leaveList = new List<Date>();
+        List<Map<String, String>> halfDayLeaveList = new List<Map<String, String>>();
+        Map<Date, DateLeaveSummary> leaveMap = buildLeaveSummaryByDate(UserInfo.getUserId(), weekStart, weekEnd);
+        for (Date d : leaveMap.keySet()) {
+            DateLeaveSummary info = leaveMap.get(d);
+            if (info.isFullDay) {
+                leaveList.add(d);
+            } else if (info.isHalfDay) {
+                halfDayLeaveList.add(new Map<String, String>{
+                    'date' => String.valueOf(d),
+                    'status' => info.status,
+                    'halfDayType' => info.halfDayType
+                });
+            }
+        }
+
+        return new Map<String, Object>{
+            'holidays' => holidayList,
+            'leaves' => leaveList,
+            'halfDayLeaves' => halfDayLeaveList
+        };
+    }
+
+    @AuraEnabled(cacheable=false)
+    public static String checkDate(String entryDate, Id projectId, Decimal hours) {
+        if (String.isBlank(entryDate)) return '';
+        Date d;
+        try {
+            d = Date.valueOf(entryDate);
+        } catch (Exception ex) {
+            return 'Invalid date format.';
+        }
+        if (d > Date.today()) {
+            return 'Cannot log timesheet entries for future dates.';
+        }
+        Id uid = UserInfo.getUserId();
+        Map<Date, DateLeaveSummary> leaveMap = buildLeaveSummaryByDate(uid, d, d);
+        DateLeaveSummary info = leaveMap.get(d);
+        if (info != null) {
+            String stLabel = info.status.toLowerCase();
+            String article = (stLabel == 'approved') ? 'an ' : 'a ';
+            if (info.isFullDay) {
+                return 'You have ' + article + stLabel + ' full-day leave on this date.';
+            }
+            if (info.isHalfDay && hours != null && hours > MAX_HALF_DAY_HOURS) {
+                return 'You have ' + article + stLabel + ' half-day leave (' + info.halfDayType +
+                       ') on this date. Maximum 5 hours allowed.';
+            }
+        }
+        return '';
+    }
 }

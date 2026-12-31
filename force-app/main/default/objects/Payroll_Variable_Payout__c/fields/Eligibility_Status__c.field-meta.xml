@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Eligibility_Status__c</fullName>
+    <externalId>false</externalId>
+    <label>Eligibility Status</label>
+    <required>false</required>
+    <trackHistory>true</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>Picklist</type>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value><fullName>Eligible</fullName><default>true</default><label>Eligible</label></value>
+            <value><fullName>Ineligible - Notice Period</fullName><default>false</default><label>Ineligible - Notice Period</label></value>
+            <value><fullName>Ineligible - Maternity Leave</fullName><default>false</default><label>Ineligible - Maternity Leave</label></value>
+            <value><fullName>Ineligible - Extended LOP</fullName><default>false</default><label>Ineligible - Extended LOP</label></value>
+            <value><fullName>Override Eligible</fullName><default>false</default><label>Override Eligible</label></value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

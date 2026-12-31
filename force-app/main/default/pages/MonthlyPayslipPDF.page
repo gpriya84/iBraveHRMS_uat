@@ -1,0 +1,295 @@
+<apex:page standardController="Monthly_Payslip__c" extensions="MonthlyPayslipPDFController" renderAs="pdf" sidebar="false" showHeader="false" applyHtmlTag="false" applyBodyTag="false">
+<html>
+<head>
+    <style>
+        @page {
+            size: A4;
+            margin: 1cm;
+        }
+        body { 
+            font-family: 'Arial Unicode MS', sans-serif; 
+            font-size: 11px; 
+            color: #000;
+        }
+        .header { 
+            display: block; 
+            margin-bottom: 20px; 
+        }
+        .logo {
+            width: 150px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 15px;
+        }
+        th, td {
+            border: 1px solid #000;
+            padding: 5px 8px;
+            vertical-align: middle;
+        }
+        .bg-light {
+            background-color: #f2f2f2;
+            font-weight: bold;
+        }
+        .text-center { text-align: center; }
+        .text-right { text-align: right; }
+        .font-bold { font-weight: bold; }
+        .title-row td {
+            font-size: 12px;
+            font-weight: bold;
+            background-color: #f2f2f2;
+            text-align: center;
+        }
+        .earnings-table th {
+            text-align: center;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .footer {
+            margin-top: 20px;
+            text-align: center;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <apex:outputPanel layout="block" rendered="{!NOT(hasAccess)}" style="padding: 24px; border: 2px solid #cc0000; color: #cc0000; font-weight: bold; text-align: center; font-size: 14px;">
+        Access Denied: You do not have permission to view or download this payslip.
+    </apex:outputPanel>
+    <apex:outputPanel layout="none" rendered="{!hasAccess}">
+    <div class="header">
+        <apex:image url="{!$Resource.QbayLogo}" styleClass="logo"/>
+    </div>
+
+    <!-- Title and Employee Info Table -->
+    <table>
+        <tr class="title-row">
+            <td colspan="2" class="bg-light">Pay Slip for the month of</td>
+            <td class="bg-light">{!payslip.Payroll_Period__r.Month__c}</td>
+            <td class="bg-light">{!payslip.Payroll_Period__r.Year__c}</td>
+        </tr>
+        <tr>
+            <td class="bg-light" style="width: 25%;">Employee ID</td>
+            <td style="width: 25%;"><apex:outputText value="{!IF(ISBLANK(employeeId), payslip.Employee__r.Employee_Id__c, employeeId)}"/></td>
+            <td class="bg-light" style="width: 25%;">DOJ</td>
+            <td style="width: 25%;">
+                <apex:outputText value="{0,date,dd-MMM-yyyy}">
+                    <apex:param value="{!payslip.Employee__r.Date_of_Joining__c}"/>
+                </apex:outputText>
+            </td>
+        </tr>
+        <tr>
+            <td class="bg-light">Employee Name</td>
+            <td><apex:outputText value="{!IF(ISBLANK(employeeName), payslip.Employee__r.FirstName + ' ' + payslip.Employee__r.LastName, employeeName)}"/></td>
+            <td class="bg-light">PAN Number</td>
+            <td><apex:outputText value="{!IF(ISBLANK(panNumber), payslip.Employee__r.PAN_Number__c, panNumber)}"/></td>
+        </tr>
+        <tr>
+            <td class="bg-light">Designation</td>
+            <td><apex:outputText value="{!IF(ISBLANK(designation), payslip.Employee__r.User_Designation__c, designation)}"/></td>
+            <td class="bg-light">Payable Days</td>
+            <td>{!payslip.Worked_Days__c} Days</td>
+        </tr>
+        <tr>
+            <td class="bg-light">Department</td>
+            <td><apex:outputText value="{!IF(ISBLANK(department), payslip.Employee__r.User_Department__c, department)}"/></td>
+            <td class="bg-light">PF UAN Number</td>
+            <td><apex:outputText value="{!IF(ISBLANK(uanNumber), payslip.Employee__r.UAN_Number__c, uanNumber)}"/></td>
+        </tr>
+        <tr>
+            <td class="bg-light">ESIC</td>
+            <td>
+                <apex:outputText value="{!IF(ISBLANK(esicNumber), IF(ISBLANK(payslip.Employee__r.ESIC_Number__c), '#N/A', payslip.Employee__r.ESIC_Number__c), esicNumber)}"/>
+            </td>
+            <td colspan="2"></td>
+        </tr>
+    </table>
+
+    <!-- Earnings & Deductions Table -->
+    <table class="earnings-table">
+        <tr>
+            <th class="bg-light" style="width: 35%;">EARNINGS</th>
+            <th class="bg-light" style="width: 15%;">Amount</th>
+            <th class="bg-light" style="width: 35%;">DEDUCTIONS</th>
+            <th class="bg-light" style="width: 15%;">Amount</th>
+        </tr>
+        <tr>
+            <td>Basic Salary</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!payslip.Basic_Pay__c}"/>
+                </apex:outputText>
+            </td>
+            <td>Employee PF</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.EPF_Employee__c, 0) > 0}">
+                    <apex:param value="{!payslip.EPF_Employee__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.EPF_Employee__c, 0) == 0}"/>
+            </td>
+        </tr>
+        <tr>
+            <td>HRA</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!payslip.HRA__c}"/>
+                </apex:outputText>
+            </td>
+            <td>Voluntary PF</td>
+            <td class="text-right">-</td>
+        </tr>
+        <tr>
+            <td>Conveyance Allowance</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!payslip.Conveyance_Allowance__c}"/>
+                </apex:outputText>
+            </td>
+            <td>ESI</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.ESI_Employee__c, 0) > 0}">
+                    <apex:param value="{!payslip.ESI_Employee__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.ESI_Employee__c, 0) == 0}"/>
+            </td>
+        </tr>
+        <tr>
+            <td>Medical Allowance</td>
+            <td class="text-right">-</td>
+            <td>LWF</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.LWF__c, 0) > 0}">
+                    <apex:param value="{!payslip.LWF__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.LWF__c, 0) == 0}"/>
+            </td>
+        </tr>
+        <tr>
+            <td>Other Allowance</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!IF(ISNULL(payslip.Other_Allowances__c), payslip.Bucket_Allowance__c, payslip.Other_Allowances__c)}"/>
+                </apex:outputText>
+            </td>
+            <td>TDS</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.TDS__c, 0) > 0}">
+                    <apex:param value="{!payslip.TDS__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.TDS__c, 0) == 0}"/>
+            </td>
+        </tr>
+        <tr>
+            <td>Holiday Pay</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.Holiday_Pay__c, 0) > 0}">
+                    <apex:param value="{!payslip.Holiday_Pay__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.Holiday_Pay__c, 0) == 0}"/>
+            </td>
+            <td>Professional Tax</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.Professional_Tax__c, 0) > 0}">
+                    <apex:param value="{!payslip.Professional_Tax__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.Professional_Tax__c, 0) == 0}"/>
+            </td>
+        </tr>
+        <tr>
+            <td>Salary Arrears</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.Arrears_Amount__c, 0) > 0}">
+                    <apex:param value="{!payslip.Arrears_Amount__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.Arrears_Amount__c, 0) == 0}"/>
+            </td>
+            <td>Loan Recovery</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.Loan_Advance__c, 0) > 0}">
+                    <apex:param value="{!payslip.Loan_Advance__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.Loan_Advance__c, 0) == 0}"/>
+            </td>
+        </tr>
+        <tr>
+            <td>Variable Pay</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.Variable_Pay_Earned__c, 0) > 0}">
+                    <apex:param value="{!payslip.Variable_Pay_Earned__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.Variable_Pay_Earned__c, 0) == 0}"/>
+            </td>
+            <td>Salary Hold (Withheld)</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}" rendered="{!BLANKVALUE(payslip.Hold_Salary__c, 0) > 0}">
+                    <apex:param value="{!payslip.Hold_Salary__c}"/>
+                </apex:outputText>
+                <apex:outputText value="-" rendered="{!BLANKVALUE(payslip.Hold_Salary__c, 0) == 0}"/>
+            </td>
+        </tr>
+        <tr style="{!IF(hasAdhocBonus, '', 'display:none;')}">
+            <td>Bonus / Incentive</td>
+            <td class="text-right">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!BLANKVALUE(payslip.Adhoc_Bonus_Amount__c, 0)}"/>
+                </apex:outputText>
+            </td>
+            <td></td>
+            <td></td>
+        </tr>
+        <tr>
+            <td class="font-bold">Gross Total</td>
+            <td class="text-right font-bold">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!payslip.Actual_Gross_Salary__c}"/>
+                </apex:outputText>
+            </td>
+            <td class="font-bold">Deduction Total</td>
+            <td class="text-right font-bold">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!payslip.Total_Deductions__c}"/>
+                </apex:outputText>
+            </td>
+        </tr>
+        <tr style="{!IF(hasHeldSalaryRelease, '', 'display:none;')}">
+            <td colspan="3" class="text-right font-bold">Held Salary Release (Prior Period Settlement Credit)</td>
+            <td class="text-right font-bold">
+                + <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!BLANKVALUE(payslip.Held_Salary_Release__c, 0)}"/>
+                </apex:outputText>
+            </td>
+        </tr>
+        <tr style="{!IF(hasReimbursement, '', 'display:none;')}">
+            <td colspan="3" class="text-right font-bold">Expense Reimbursement (Non-Taxable)</td>
+            <td class="text-right font-bold">
+                + <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!BLANKVALUE(payslip.Reimbursement_Amount__c, 0)}"/>
+                </apex:outputText>
+            </td>
+        </tr>
+        <tr>
+            <td colspan="3" class="text-right font-bold">Net Payable</td>
+            <td class="text-right font-bold">
+                <apex:outputText value="{0,number,##,##,##0.00}">
+                    <apex:param value="{!payslip.Net_Payable__c}"/>
+                </apex:outputText>
+            </td>
+        </tr>
+        <tr>
+            <td class="font-bold">Amount in Words</td>
+            <td colspan="3" class="font-bold">{!amountInWords}</td>
+        </tr>
+    </table>
+
+    <apex:outputPanel layout="block" rendered="{!NOT(ISBLANK(adjustmentSummary))}" style="margin-top: 8px; padding: 6px 8px; border: 1px solid #ccc; background-color: #f9f9f9; font-size: 10px;">
+        <strong>Adjustment / Hold Remarks:</strong> {!adjustmentSummary}
+    </apex:outputPanel>
+
+    <div class="footer">
+        **This is a Computer Generated Payslip**
+    </div>
+    </apex:outputPanel>
+</body>
+</html>
+</apex:page>

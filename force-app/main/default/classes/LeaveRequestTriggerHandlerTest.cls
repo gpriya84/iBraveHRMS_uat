@@ -704,4 +704,46 @@ public class LeaveRequestTriggerHandlerTest {
         System.assertEquals(0, updated.Pending_Approval__c,
             'Half-day (0.5) pending balance should be fully reversed on delete');
     }
+
+    // ==================== RECURSION GUARD TESTS ====================
+
+    @isTest
+    static void testAfterUpdate_DuplicateTransition_Ignored() {
+        User mgr = createEmployee('MgrDup1', null);
+        User emp = createEmployee('EmpDup1', mgr.Id);
+        Leave_Type__c lt = createLeaveType('DupLeave1', 'DLP1');
+        String year = String.valueOf(Date.today().year());
+        Employee_Leave_Balance__c lb = createLeaveBalance(emp.Id, lt.Id, year, 4, 0, 0, 20);
+
+        Leave_Request__c lr = createLeaveRequest(
+            emp.Id, lt.Id, 'Pending',
+            Date.today().addDays(5), Date.today().addDays(8), 4
+        );
+
+        Leave_Request__c oldReq = lr.clone(true, true, true, true);
+        lr.Status__c = 'Approved';
+
+        Test.startTest();
+        // First execution simulates normal trigger
+        LeaveRequestTriggerHandler.handleAfterUpdate(
+            new List<Leave_Request__c>{ lr },
+            new Map<Id, Leave_Request__c>{ lr.Id => oldReq }
+        );
+        // Second duplicate execution simulates workflow/flow re-entry
+        LeaveRequestTriggerHandler.handleAfterUpdate(
+            new List<Leave_Request__c>{ lr },
+            new Map<Id, Leave_Request__c>{ lr.Id => oldReq }
+        );
+        Test.stopTest();
+
+        Employee_Leave_Balance__c updated = [
+            SELECT Pending_Approval__c, Booked__c
+            FROM Employee_Leave_Balance__c WHERE Id = :lb.Id
+        ];
+        System.assertEquals(0, updated.Pending_Approval__c, 'Pending should be 0');
+        System.assertEquals(4, updated.Booked__c, 'Booked should be 4, NOT doubled to 8');
+
+        // Verify reset
+        LeaveRequestTriggerHandler.resetProcessedTransitions();
+    }
 }

@@ -9,6 +9,8 @@ import submitWorkFromHomeRequest from '@salesforce/apex/WFH_Request.submitWorkFr
 import getMyWFHRequests from '@salesforce/apex/WFH_Request.getMyWFHRequests';
 import getPublicHolidaysForDateRange from '@salesforce/apex/WFH_Request.getPublicHolidaysForDateRange';
 import checkOverlappingRequests from '@salesforce/apex/WFH_Request.checkOverlappingRequests';
+import cancelWorkFromHomeRequest from '@salesforce/apex/WFH_Request.cancelWorkFromHomeRequest';
+import revokeOrCancelWorkFromHomeRequest from '@salesforce/apex/WFH_Request.revokeOrCancelWorkFromHomeRequest';
 import { refreshApex } from '@salesforce/apex';
 
 
@@ -39,7 +41,24 @@ export default class WorkFromHomeRequest extends LightningElement {
 @track showManagementWarning = false;  // ✅ ADD — for 6+ days banner
     // ================= TABLE DATA =================
     @track requests = [];
+    @track allRequests = [];
+    @track paginatedRequests = [];
+    @track currentPage = 1;
+    @track recordsPerPage = 5;
+    @track totalRecords = 0;
+    @track totalPages = 1;
+    @track paginationStart = 0;
+    @track paginationEnd = 0;
     wiredResult;
+
+    // Cancellation / Revoke modal tracking
+    @track showCancelModal = false;
+    @track selectedRequestToCancel = null;
+    @track cancelReason = '';
+    @track isCancelling = false;
+    @track revokeEffectiveFromDate = '';
+    @track minEffectiveDate = '';
+    @track maxEffectiveDate = '';
 
     columns = [
         { 
@@ -74,6 +93,17 @@ export default class WorkFromHomeRequest extends LightningElement {
                 alignment: 'center',
                 class: { fieldName: 'statusClass' }
             }
+        },
+        {
+            type: 'button',
+            typeAttributes: {
+                label: { fieldName: 'actionLabel' },
+                name: 'cancel_or_revoke',
+                title: { fieldName: 'actionTitle' },
+                variant: 'destructive-text',
+                disabled: { fieldName: 'isCancelDisabled' }
+            },
+            cellAttributes: { alignment: 'center' }
         }
     ];
 
@@ -82,17 +112,99 @@ export default class WorkFromHomeRequest extends LightningElement {
     wiredRequests(result) {
         this.wiredResult = result;
         if (result.data) {
-            // Add status class for styling
-            this.requests = result.data.map(record => {
+            const todayStr = this.today;
+            // Status-aware Cancel (Pending) vs Revoke (Approved) + past/terminal checks
+            this.allRequests = result.data.map(record => {
+                const isApproved = record.Status__c === 'Approved';
+                const isCancelledOrRejected =
+                    record.Status__c === 'Cancelled' ||
+                    record.Status__c === 'Rejected' ||
+                    record.Status__c === 'Completed';
+                const isPast = record.End_Date__c < todayStr;
                 return {
                     ...record,
-                    statusClass: this.getStatusClass(record.Status__c)
+                    statusClass: this.getStatusClass(record.Status__c),
+                    actionLabel: isApproved ? 'Revoke' : 'Cancel',
+                    actionTitle: isApproved ? 'Revoke Approved WFH Request' : 'Cancel Pending WFH Request',
+                    isCancelDisabled: isCancelledOrRejected || isPast
                 };
             });
+            this.requests = this.allRequests;
+            this.totalRecords = this.allRequests.length;
+            this.calculateTotalPages();
+            this.updatePaginatedData();
         } else if (result.error) {
             console.error('Error loading requests:', result.error);
             this.showToast('Error', 'Unable to load requests', 'error');
         }
+    }
+
+    // ================= PAGINATION COMPUTED =================
+    get isFirstPage() {
+        return this.currentPage === 1;
+    }
+
+    get isLastPage() {
+        return this.currentPage === this.totalPages;
+    }
+
+    get recordsPerPageOptions() {
+        return [
+            { label: '5', value: '5' },
+            { label: '10', value: '10' },
+            { label: '15', value: '15' },
+            { label: '25', value: '25' }
+        ];
+    }
+
+    // ================= PAGINATION LOGIC =================
+    calculateTotalPages() {
+        this.totalPages = Math.ceil(this.totalRecords / this.recordsPerPage);
+        if (this.currentPage > this.totalPages && this.totalPages > 0) {
+            this.currentPage = this.totalPages;
+        }
+    }
+
+    updatePaginatedData() {
+        const startIndex = (this.currentPage - 1) * this.recordsPerPage;
+        const endIndex = Math.min(startIndex + this.recordsPerPage, this.totalRecords);
+
+        this.paginatedRequests = this.allRequests.slice(startIndex, endIndex);
+
+        this.paginationStart = this.totalRecords > 0 ? startIndex + 1 : 0;
+        this.paginationEnd = endIndex;
+    }
+
+    // ================= PAGINATION HANDLERS =================
+    handleFirstPage() {
+        this.currentPage = 1;
+        this.updatePaginatedData();
+    }
+
+    handlePreviousPage() {
+        if (this.currentPage > 1) {
+            this.currentPage--;
+            this.updatePaginatedData();
+        }
+    }
+
+    handleNextPage() {
+        if (this.currentPage < this.totalPages) {
+            this.currentPage++;
+            this.updatePaginatedData();
+        }
+    }
+
+    handleLastPage() {
+        this.currentPage = this.totalPages;
+        this.updatePaginatedData();
+    }
+
+    handleRecordsPerPageChange(event) {
+        this.recordsPerPage = parseInt(event.detail.value, 10);
+        this.currentPage = 1;
+        this.calculateTotalPages();
+        this.updatePaginatedData();
     }
 
     // ================= LIFECYCLE =================
@@ -454,7 +566,7 @@ handleRefresh() {
 
     // ================= GETTERS =================
     get today() {
-        return new Date().toISOString().split('T')[0];
+        return this.formatDate(new Date());
     }
 
     get hasRequests() {
@@ -464,5 +576,175 @@ handleRefresh() {
     // ✅ FIXED: Added missing getter for excluded dates
     get hasExcludedDates() {
         return this.excludedDates && this.excludedDates.length > 0;
+    }
+
+    // ================= CANCELLATION / REVOKE HANDLERS =================
+    handleRowAction(event) {
+        const actionName = event.detail.action.name;
+        const row = event.detail.row;
+
+        if (actionName === 'cancel_or_revoke' || actionName === 'cancel') {
+            this.selectedRequestToCancel = row;
+            this.cancelReason = '';
+            const todayStr = this.today;
+            this.minEffectiveDate = row.Start_Date__c > todayStr ? row.Start_Date__c : todayStr;
+            this.maxEffectiveDate = row.End_Date__c;
+            this.revokeEffectiveFromDate = this.minEffectiveDate;
+            this.showCancelModal = true;
+        }
+    }
+
+    closeCancelModal() {
+        this.showCancelModal = false;
+        this.selectedRequestToCancel = null;
+        this.cancelReason = '';
+        this.revokeEffectiveFromDate = '';
+        this.minEffectiveDate = '';
+        this.maxEffectiveDate = '';
+        this.isCancelling = false;
+    }
+
+    handleCancelReasonChange(event) {
+        this.cancelReason = event.target.value;
+    }
+
+    handleRevokeDateChange(event) {
+        this.revokeEffectiveFromDate = event.target.value;
+    }
+
+    get isModalRevoke() {
+        return this.selectedRequestToCancel && this.selectedRequestToCancel.Status__c === 'Approved';
+    }
+
+    get showRevokeDatePicker() {
+        return (
+            this.isModalRevoke &&
+            this.selectedRequestToCancel.Start_Date__c < this.selectedRequestToCancel.End_Date__c &&
+            this.minEffectiveDate <= this.maxEffectiveDate
+        );
+    }
+
+    get modalActionTitle() {
+        return this.isModalRevoke ? 'Revoke Approved WFH Request' : 'Cancel Work From Home Request';
+    }
+
+    get modalConfirmButtonLabel() {
+        return this.isModalRevoke ? 'Confirm Revoke' : 'Confirm Cancellation';
+    }
+
+    get modalActionVerbLower() {
+        return this.isModalRevoke ? 'revoke' : 'cancel';
+    }
+
+    get modalReasonLabel() {
+        return this.isModalRevoke ? 'Reason for Revoking' : 'Reason for Cancellation';
+    }
+
+    get modalHeaderStyle() {
+        return this.isModalRevoke
+            ? 'background:#fff7ed; border-bottom: 1px solid #fed7aa;'
+            : 'background:#fef2f2; border-bottom: 1px solid #fee2e2;';
+    }
+
+    get modalHeadingStyle() {
+        return this.isModalRevoke
+            ? 'color: #c2410c; font-weight: 600;'
+            : 'color: #b91c1c; font-weight: 600;';
+    }
+
+    get isPartialRevokeSelected() {
+        return (
+            this.isModalRevoke &&
+            this.revokeEffectiveFromDate &&
+            this.selectedRequestToCancel &&
+            this.revokeEffectiveFromDate > this.selectedRequestToCancel.Start_Date__c
+        );
+    }
+
+    get partialRevokeSummaryText() {
+        if (!this.selectedRequestToCancel) return '';
+        if (this.isPartialRevokeSelected) {
+            return `Only days from ${this.revokeEffectiveFromDate} to ${this.selectedRequestToCancel.End_Date__c} will be revoked; earlier completed WFH days will remain Approved.`;
+        }
+        return `The entire approved WFH (${this.selectedRequestToCancel.Start_Date__c} to ${this.selectedRequestToCancel.End_Date__c}) will be revoked.`;
+    }
+
+    get cancelModalDateRange() {
+        if (!this.selectedRequestToCancel) return '';
+        return `${this.selectedRequestToCancel.Start_Date__c} to ${this.selectedRequestToCancel.End_Date__c}`;
+    }
+
+    get cancelModalDays() {
+        return this.selectedRequestToCancel ? this.selectedRequestToCancel.Number_of_Days__c : 0;
+    }
+
+    get cancelModalDaysPlural() {
+        return this.cancelModalDays > 1 ? 's' : '';
+    }
+
+    async confirmCancelRequest() {
+        if (!this.cancelReason || !this.cancelReason.trim()) {
+            LightningAlert.open({
+                message: `Please provide a reason for ${this.isModalRevoke ? 'revoking' : 'cancelling'} your WFH request.`,
+                theme: 'error',
+                label: 'Reason Required'
+            });
+            return;
+        }
+
+        if (this.showRevokeDatePicker) {
+            if (!this.revokeEffectiveFromDate ||
+                this.revokeEffectiveFromDate < this.minEffectiveDate ||
+                this.revokeEffectiveFromDate > this.maxEffectiveDate) {
+                LightningAlert.open({
+                    message: `Please choose an effective revoke date between ${this.minEffectiveDate} and ${this.maxEffectiveDate}.`,
+                    theme: 'error',
+                    label: 'Invalid Date'
+                });
+                return;
+            }
+        }
+
+        this.isCancelling = true;
+        try {
+            const res = this.isModalRevoke
+                ? await revokeOrCancelWorkFromHomeRequest({
+                    wfhRequestId: this.selectedRequestToCancel.Id,
+                    cancelReason: this.cancelReason.trim(),
+                    effectiveFromDate: this.revokeEffectiveFromDate || null
+                })
+                : await cancelWorkFromHomeRequest({
+                    wfhRequestId: this.selectedRequestToCancel.Id,
+                    cancelReason: this.cancelReason.trim()
+                });
+
+            const successMsg = (res && res.message)
+                ? `${res.message} Your manager has been notified.`
+                : `Your Work From Home request has been ${this.isModalRevoke ? 'revoked' : 'cancelled'}. Your manager has been notified.`;
+
+            LightningAlert.open({
+                message: successMsg,
+                theme: 'success',
+                label: this.isModalRevoke ? 'WFH Revoked' : 'Request Cancelled'
+            });
+
+            this.closeCancelModal();
+            await refreshApex(this.wiredResult);
+        } catch (error) {
+            console.error('Error cancelling/revoking WFH request:', error);
+            let errorMsg = `Failed to ${this.isModalRevoke ? 'revoke' : 'cancel'} WFH request.`;
+            if (error.body && error.body.message) {
+                errorMsg = error.body.message;
+            } else if (error.message) {
+                errorMsg = error.message;
+            }
+            LightningAlert.open({
+                message: errorMsg,
+                theme: 'error',
+                label: this.isModalRevoke ? 'Revoke Failed' : 'Cancellation Failed'
+            });
+        } finally {
+            this.isCancelling = false;
+        }
     }
 }

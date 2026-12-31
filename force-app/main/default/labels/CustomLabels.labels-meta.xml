@@ -57,7 +57,15 @@
         <fullName>WHATSAPPSECRET_1</fullName>
         <language>en_US</language>
         <protected>false</protected>
-        <shortDescription>WHATSAPPSECRET 1</shortDescription>
+        <shortDescription>WhatsApp Secret 1</shortDescription>
         <value>cfe0324d9ec6922acb0e58c374dcd646</value>
+    </labels>
+    <labels>
+        <fullName>Project_Management_Alert_Emails</fullName>
+        <categories>Project Management</categories>
+        <language>en_US</language>
+        <protected>false</protected>
+        <shortDescription>Management Alert Emails for 75 Percent Estimated Hours</shortDescription>
+        <value>priyadharsini.gunasekaran@quadrobay.com,afroseahamed.mg@quadrobay.com</value>
     </labels>
 </CustomLabels>

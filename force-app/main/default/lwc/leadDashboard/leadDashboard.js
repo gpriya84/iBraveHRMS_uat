@@ -1,4 +1,9 @@
-// leadDashboard.js — FIX: Approve/Reject no longer stuck + dynamic picklist values
+// leadDashboard.js
+// CHANGES:
+// (1) Month names now FULL (January, February...) shown in a dropdown selector
+// (2) Drill-down inherits the selected summary month — no separate month filter in drill panel
+// (3) Drill-down tables have full tfoot totals row (attendance + timesheet)
+// (4) Productivity rate shown in timesheet drill tfoot
 // ═══════════════════════════════════════════════════════════════════════════════
 
 import { LightningElement, wire, track } from 'lwc';
@@ -19,20 +24,25 @@ import assignProjectToEmployees    from '@salesforce/apex/TeamLeadDashboardContr
 import removeProjectAssignment     from '@salesforce/apex/TeamLeadDashboardController.removeProjectAssignment';
 import getTeamSummary              from '@salesforce/apex/TeamLeadDashboardController.getTeamSummary';
 import getTeamTimesheetSummary     from '@salesforce/apex/TeamLeadDashboardController.getTeamTimesheetSummary';
+import getTeamWeeklyTimesheetReport from '@salesforce/apex/TeamLeadDashboardController.getTeamWeeklyTimesheetReport';
 import getTeamMemberLeaves         from '@salesforce/apex/TeamLeadDashboardController.getTeamMemberLeaves';
 import getPicklistValues           from '@salesforce/apex/TeamLeadDashboardController.getPicklistValues';
-import getPendingApprovalCounts from '@salesforce/apex/TeamLeadDashboardController.getPendingApprovalCounts';
-import getPendingLeaveAll      from '@salesforce/apex/TeamLeadDashboardController.getPendingLeaveAll';
-import getPendingTimesheetAll  from '@salesforce/apex/TeamLeadDashboardController.getPendingTimesheetAll';
-import updateTimesheetStatus   from '@salesforce/apex/TeamLeadDashboardController.updateTimesheetStatus';
-import getPendingWfhAll  from '@salesforce/apex/TeamLeadDashboardController.getPendingWfhAll';
-import updateWfhStatus   from '@salesforce/apex/TeamLeadDashboardController.updateWfhStatus';
+import getPendingApprovalCounts    from '@salesforce/apex/TeamLeadDashboardController.getPendingApprovalCounts';
+import getPendingLeaveAll          from '@salesforce/apex/TeamLeadDashboardController.getPendingLeaveAll';
+import getPendingTimesheetAll      from '@salesforce/apex/TeamLeadDashboardController.getPendingTimesheetAll';
+import updateTimesheetStatus       from '@salesforce/apex/TeamLeadDashboardController.updateTimesheetStatus';
+import getPendingWfhAll            from '@salesforce/apex/TeamLeadDashboardController.getPendingWfhAll';
+import updateWfhStatus             from '@salesforce/apex/TeamLeadDashboardController.updateWfhStatus';
+import sendApprovalEmail           from '@salesforce/apex/TeamLeadDashboardController.sendApprovalEmail';
 
 import USER_ID    from '@salesforce/user/Id';
 import NAME_FIELD from '@salesforce/schema/User.Name';
 
-const COLORS = ['#7C3AED','#0891B2','#D97706','#059669','#DC2626'];
-const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const COLORS      = ['#7C3AED','#0891B2','#D97706','#059669','#DC2626'];
+// ✅ CHANGE 1: Full month names
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+// Short labels for badges/display
+const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
 export default class LeadDashboard extends LightningElement {
 
@@ -58,27 +68,38 @@ export default class LeadDashboard extends LightningElement {
     @track noTeamMembers     = false;
 
     // ── Projects ──
-    @track projectAssignments    = [];
-    @track activeProjects         = [];
-    @track showProjModal          = false;
-    @track projModalTitle         = 'Assign Project';
-    @track projModalSaveLabel     = 'Assign';
-    @track projFormProjectId      = '';
-    @track projFormRole           = '';
-    @track projFormStatus         = '';
-    @track editingAssignmentId    = null;
-    @track roleOptions            = [];
+    @track projectAssignments     = [];
+    @track activeProjects          = [];
+    @track showProjModal           = false;
+    @track projModalTitle          = 'Assign Project';
+    @track projModalSaveLabel      = 'Assign';
+    @track projFormProjectId       = '';
+    @track projFormRole            = '';
+    @track projFormStatus          = '';
+    @track editingAssignmentId     = null;
+    @track roleOptions             = [];
     @track employmentStatusOptions = [];
     _picklistsLoaded = false;
 
     // ── Summary ──
     @track activeSummaryTab = 'attendance';
-    @track summaryView    = `month_${new Date().getMonth()}`;
-    @track summaryRows    = [];
-    @track summaryLoading = false;
+    @track summaryView      = `month_${new Date().getMonth()}`;
+    @track summaryRows      = [];
+    @track summaryLoading   = false;
     @track tsView           = 'monthly';
     @track tsSummaryRows    = [];
     @track tsSummaryLoading = false;
+
+    // ── Weekly Timesheet Report & Export ──
+    @track tsDisplayMode             = 'matrix'; // 'matrix' | 'weeklyReport'
+    @track weeklyReportTargetDate    = new Date();
+    @track weeklyReportSelectedEmpId = '';
+    @track weeklyReportRows          = [];
+    @track weeklyReportLoading       = false;
+
+    // ✅ CHANGE 1: Dropdown state for month selectors
+    @track showAttMonthDropdown = false;  // attendance summary month dropdown
+    @track showTsMonthDropdown  = false;  // timesheet summary month dropdown
 
     // ── Drill-down ──
     @track drillEmp        = null;
@@ -105,22 +126,38 @@ export default class LeadDashboard extends LightningElement {
     @track drillLeaveRecords = [];
     @track _rawDrillLeave    = [];
 
+    // ── Pending counts ──
     @track pendingLeaveCount    = 0;
-@track pendingTsCount       = 0;
-@track pendingCountsLoading = false;
+    @track pendingTsCount       = 0;
+    @track pendingCountsLoading = false;
+    @track pendingWfhCount      = 0;
 
-// ── Pending Approvals View ──
-@track pendingView          = 'leave';   // 'leave' | 'timesheet'
-@track pendingLeaveAll      = [];
-@track pendingTsAll         = [];
-@track pendingViewLoading   = false;
-@track showRejectModalPending     = false;
-@track pendingRejectTargetId      = null;
-@track pendingRejectReason        = '';
-@track pendingRejectIsTs          = false;
+    // ── Pending Approvals View ──
+    @track pendingView              = 'leave';
+    @track pendingLeaveAll          = [];
+    @track pendingTsAll             = [];
+    @track pendingViewLoading       = false;
+    @track showRejectModalPending   = false;
+    @track pendingRejectTargetId    = null;
+    @track pendingRejectReason      = '';
+    @track pendingRejectIsTs        = false;
+    @track pendingRejectIsWfh       = false;
+    @track pendingWfhAll            = [];
 
-@track pendingWfhAll   = [];
-@track pendingWfhCount = 0;
+    // ── Approval Page ──
+    @track approvalPageType            = '';
+    @track approvalData                = {};
+    @track approvalComments            = '';
+    @track approvalMailSubject         = '';
+    @track approvalMailBody            = '';
+    @track approvalPageProcessing      = false;
+    @track showApprovalPageRejectReason = false;
+    @track approvalPageRejectReason    = '';
+    @track _isApprovalPage = false;
+
+    @track tsSubTab = 'entries';
+    @track expandedWeekKeys = {};
+    @track weeklyBulkProcessing = {};
 
     // ═════════════════════════════════════════════════
     //  GENERAL COMPUTED
@@ -131,36 +168,96 @@ export default class LeadDashboard extends LightningElement {
     get teamCount()      { return this.teamMembers.length; }
     get hasAssignments() { return this.projectAssignments.length > 0; }
 
-    get availableMonths() {
+    // ✅ CHANGE 1: Month list for dropdowns — full names, all months up to current
+    _buildMonthDropdownList(activeView) {
         const cm = new Date().getMonth();
-        const months = [];
+        const all = [];
         for (let m = 0; m <= cm; m++) {
             const vk = `month_${m}`;
-            months.push({ monthKey:vk, viewKey:vk, label:MONTH_NAMES[m], btnClass:`sv-btn${this.summaryView===vk?' sv-active':''}` });
+            all.push({
+                monthKey : vk,
+                viewKey  : vk,
+                label    : MONTH_NAMES[m],
+                shortLabel: MONTH_SHORT[m],
+                isActive : activeView === vk,
+                itemClass: `month-dd-item${activeView === vk ? ' month-dd-item--active' : ''}`
+            });
         }
-        return months.reverse();
+        return all.reverse(); // most recent first
     }
-    get drillAvailableMonths() {
-        const cm = new Date().getMonth();
-        const months = [];
-        for (let m = 0; m <= cm; m++) {
-            const vk = `month_${m}`;
-            months.push({ monthKey:`drill_${vk}`, viewKey:vk, label:MONTH_NAMES[m], btnClass:`drill-period-btn${this.drillView===vk?' drill-period-active':''}` });
+
+    // Att summary dropdown
+    get attMonthDropdownList() { return this._buildMonthDropdownList(this.summaryView); }
+    get attActiveMonthLabel() {
+        if (this.summaryView === 'today')  return 'Today';
+        if (this.summaryView === 'weekly') return 'This Week';
+        if (this.summaryView?.startsWith('month_')) {
+            const mi = parseInt(this.summaryView.substring(6), 10);
+            return MONTH_NAMES[mi] || 'Month';
         }
-        return months.reverse();
+        return 'Month';
     }
+    get attMonthDropdownClass() { return `month-dropdown-panel${this.showAttMonthDropdown ? ' month-dropdown-panel--open' : ''}`; }
+
+    // Ts summary dropdown
+    get tsMonthDropdownList() { return this._buildMonthDropdownList(this.tsView); }
+    get tsActiveMonthLabel() {
+        if (this.tsView === 'today')   return 'Today';
+        if (this.tsView === 'weekly')  return 'This Week';
+        if (this.tsView === 'monthly') return MONTH_NAMES[new Date().getMonth()];
+        if (this.tsView?.startsWith('month_')) {
+            const mi = parseInt(this.tsView.substring(6), 10);
+            return MONTH_NAMES[mi] || 'Month';
+        }
+        return 'Month';
+    }
+    get tsMonthDropdownClass() { return `month-dropdown-panel${this.showTsMonthDropdown ? ' month-dropdown-panel--open' : ''}`; }
+
+    // ── Weekly Timesheet Report Getters ──
+    get isTsModeMatrix()       { return this.tsDisplayMode === 'matrix'; }
+    get isTsModeWeeklyReport() { return this.tsDisplayMode === 'weeklyReport'; }
+    get tsModeMatrixClass()    { return `ts-mode-btn ${this.isTsModeMatrix ? 'ts-mode-btn--active' : ''}`; }
+    get tsModeReportClass()    { return `ts-mode-btn ${this.isTsModeWeeklyReport ? 'ts-mode-btn--active' : ''}`; }
+
+    get weeklyReportWeekNumber() {
+        return this._getISOWeek(this.weeklyReportTargetDate);
+    }
+    get weeklyReportStartDate() {
+        return this._getMonday(this.weeklyReportTargetDate);
+    }
+    get weeklyReportEndDate() {
+        return this._getSunday(this.weeklyReportStartDate);
+    }
+    get weeklyReportTitle() {
+        const num = this.weeklyReportWeekNumber;
+        const startStr = this._fmtWeekDate(this.weeklyReportStartDate);
+        const endStr = this._fmtWeekDate(this.weeklyReportEndDate);
+        return `Week ${num} - ${startStr} - ${endStr}`;
+    }
+    get weeklyReportCount() {
+        return this.weeklyReportRows.length;
+    }
+    get isWeeklyReportEmpty() {
+        return this.weeklyReportRows.length === 0;
+    }
+    get weeklyReportTotalHours() {
+        const t = this.weeklyReportRows.reduce((sum, r) => sum + (parseFloat(r.hours) || 0), 0);
+        return t > 0 ? t.toFixed(1) : '0';
+    }
+
     get attBtnToday()  { return `sv-btn${this.summaryView==='today'  ?' sv-active':''}`; }
     get attBtnWeekly() { return `sv-btn${this.summaryView==='weekly' ?' sv-active':''}`; }
     get tsBtnToday()   { return `sv-btn ts-sv-btn${this.tsView==='today'  ?' ts-sv-active':''}`; }
     get tsBtnWeekly()  { return `sv-btn ts-sv-btn${this.tsView==='weekly' ?' ts-sv-active':''}`; }
     get tsBtnMonthly() { return `sv-btn ts-sv-btn${this.tsView==='monthly'?' ts-sv-active':''}`; }
-    // Add computed getter
-get totalPendingCount()  { return this.pendingLeaveCount + this.pendingTsCount; }
-get hasAnyPending()      { return this.totalPendingCount > 0; }
-get allCaughtUp()        { return this.totalPendingCount === 0 && !this.pendingCountsLoading; }
-get pendingBarClass()    { return this.hasAnyPending ? 'pending-bar pending-bar--has-items' : 'pending-bar'; }
-get leavePillClass()     { return this.pendingLeaveCount > 0 ? 'pending-pill pending-pill--leave' : 'pending-pill pending-pill--leave pending-pill--zero'; }
-get tsPillClass()        { return this.pendingTsCount > 0 ? 'pending-pill pending-pill--ts' : 'pending-pill pending-pill--ts pending-pill--zero'; }
+
+    get totalPendingCount()  { return this.pendingLeaveCount + this.pendingTsCount + this.pendingWfhCount; }
+    get hasAnyPending()      { return this.totalPendingCount > 0; }
+    get allCaughtUp()        { return this.totalPendingCount === 0 && !this.pendingCountsLoading; }
+    get pendingBarClass()    { return this.hasAnyPending ? 'pending-bar pending-bar--has-items' : 'pending-bar'; }
+    get leavePillClass()     { return this.pendingLeaveCount > 0 ? 'pending-pill pending-pill--leave' : 'pending-pill pending-pill--leave pending-pill--zero'; }
+    get tsPillClass()        { return this.pendingTsCount   > 0 ? 'pending-pill pending-pill--ts'    : 'pending-pill pending-pill--ts pending-pill--zero'; }
+    get pendingWfhClass()    { return this.pendingWfhCount  > 0 ? 'pending-pill pending-pill--wfh'   : 'pending-pill pending-pill--wfh pending-pill--zero'; }
 
     // Summary totals
     get attTotalWd()      { return this.summaryRows.reduce((s,r)=>s+(Number(r.workingDays)||0),0); }
@@ -227,36 +324,37 @@ get tsPillClass()        { return this.pendingTsCount > 0 ? 'pending-pill pendin
         const ac=variant?`fp-chip--${variant}-active`:'fp-chip--active';
         return {label,value,chipClass:active===value?`${base} ${ac}`:base};
     }
-    get attStatusOptions() {
-        return ['Present','Late','Absent','WFH','On Duty'].map(v=>this._chip(v,v,this.attFilterStatus));
-    }
-    get tsBillingOptions() {
-        return ['Billable','Non-Billable','Shadow'].map(v=>this._chip(v,v,this.tsFilterBilling,'ts'));
-    }
-    get drillProjectOptions()  { return [...new Set(this._rawDrillTs.map(r=>r.projectName).filter(n=>n&&n!=='—'))].sort(); }
-    get drillLeaveTypeOptions(){ return [...new Set(this._rawDrillLeave.map(r=>r.leaveType).filter(n=>n&&n!=='—'))].sort(); }
+    get attStatusOptions()  { return ['Present','Late','Absent','WFH','On Duty'].map(v=>this._chip(v,v,this.attFilterStatus)); }
+    get tsBillingOptions()  { return ['Billable','Non-Billable','Shadow'].map(v=>this._chip(v,v,this.tsFilterBilling,'ts')); }
+    get drillProjectOptions()   { return [...new Set(this._rawDrillTs.map(r=>r.projectName).filter(n=>n&&n!=='—'))].sort(); }
+    get drillLeaveTypeOptions() { return [...new Set(this._rawDrillLeave.map(r=>r.leaveType).filter(n=>n&&n!=='—'))].sort(); }
 
     get drillPeriodLabel() {
         const now=new Date();
         if (this.drillView==='today') return `Today: ${this._fmtDate(now)}`;
-        if (this.drillView==='weekly') { return `This Week: ${this._fmtDate(this._getDrillPeriodStart())} – ${this._fmtDate(now)}`; }
-        if (this.drillView?.startsWith('month_')) { const mi=parseInt(this.drillView.substring(6),10); return `Month: ${MONTH_NAMES[mi]} ${now.getFullYear()}`; }
-        return `Month: ${now.toLocaleDateString('en-IN',{month:'long',year:'numeric'})}`;
+        if (this.drillView==='weekly') return `This Week: ${this._fmtDate(this._getDrillPeriodStart())} – ${this._fmtDate(now)}`;
+        if (this.drillView?.startsWith('month_')) {
+            const mi=parseInt(this.drillView.substring(6),10);
+            return `${MONTH_NAMES[mi]} ${now.getFullYear()}`;
+        }
+        return `${now.toLocaleDateString('en-IN',{month:'long',year:'numeric'})}`;
     }
 
     // Summary switcher
     get showAttSummary() { return this.activeSummaryTab==='attendance'; }
     get showTsSummary()  { return this.activeSummaryTab==='timesheet'; }
-    get switcherSliderClass()    { return this.activeSummaryTab==='timesheet'?'switcher-slider switcher-slider--right':'switcher-slider'; }
-    get switcherLabelAttClass()  { return this.activeSummaryTab==='attendance'?'sw-label sw-label--active sw-label--att':'sw-label sw-label--att'; }
-    get switcherLabelTsClass()   { return this.activeSummaryTab==='timesheet'?'sw-label sw-label--active sw-label--ts':'sw-label sw-label--ts'; }
-    get switcherHintText()       { return this.activeSummaryTab==='attendance'?'Showing: Team Attendance Summary — click to switch to Timesheet':'Showing: Team Timesheet Productivity — click to switch to Attendance'; }
+    get switcherSliderClass()   { return this.activeSummaryTab==='timesheet'?'switcher-slider switcher-slider--right':'switcher-slider'; }
+    get switcherLabelAttClass() { return this.activeSummaryTab==='attendance'?'sw-label sw-label--active sw-label--att':'sw-label sw-label--att'; }
+    get switcherLabelTsClass()  { return this.activeSummaryTab==='timesheet'?'sw-label sw-label--active sw-label--ts':'sw-label sw-label--ts'; }
+    get switcherHintText()      { return this.activeSummaryTab==='attendance'?'Showing: Team Attendance Summary — click to switch to Timesheet':'Showing: Team Timesheet Productivity — click to switch to Attendance'; }
 
-    // View toggle
-    get isSummaryView()     { return this.mainView==='summary'; }
-    get isEmployeeView()    { return this.mainView==='employees'; }
+    get isSummaryView()  { return this.mainView === 'summary' || this.mainView === ''; }
+    get isEmployeeView() { return this.mainView==='employees'; }
+    get isPendingView()  { return this.mainView === 'pending' && !this._isApprovalPage; }
+    get isApprovalPageView() { return this._isApprovalPage; }
     get summaryViewClass()  { return this.mainView==='summary'   ?'view-btn view-active':'view-btn'; }
     get employeeViewClass() { return this.mainView==='employees' ?'view-btn view-active':'view-btn'; }
+    get pendingViewClass()  { return this.mainView==='pending'   ?'view-btn view-active':'view-btn'; }
 
     // Drill computed
     get isDrillAtt()          { return this.drillTab==='attendance'; }
@@ -274,6 +372,75 @@ get tsPillClass()        { return this.pendingTsCount > 0 ? 'pending-pill pendin
     get drillPanelClass(){ return `drill-panel drill-panel--below${this.drillTab==='timesheet'?' drill-panel--ts':''}`; }
     get drillAvaClass()  { return `drill-ava${this.drillTab==='timesheet'?' drill-ava-ts':''}`; }
 
+    // ✅ CHANGE 3: Drill-down ATTENDANCE totals for tfoot
+    get drillAttTotalPresent() {
+        return this.drillAttRecords.filter(r => (r.Status__c||'').toLowerCase().includes('present')).length;
+    }
+    get drillAttTotalLate() {
+        return this.drillAttRecords.filter(r => (r.Status__c||'').toLowerCase().includes('late')).length;
+    }
+    get drillAttTotalAbsent() {
+        return this.drillAttRecords.filter(r => (r.Status__c||'').toLowerCase().includes('absent')).length;
+    }
+    get drillAttTotalWfh() {
+        return this.drillAttRecords.filter(r => (r.Status__c||'').toLowerCase().includes('wfh')).length;
+    }
+    get drillAttTotalOnDuty() {
+        return this.drillAttRecords.filter(r => (r.Status__c||'').toLowerCase().includes('duty')).length;
+    }
+    get drillAttHasTotals() { return this.drillAttRecords.length > 0; }
+
+    // ✅ CHANGE 3: Drill-down TIMESHEET totals for tfoot
+    get drillTsTotalBillableHrs() {
+        const t = this.drillTsRecords
+            .filter(r => (r.Billing_Status__c||'').toLowerCase() === 'billable')
+            .reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        return t > 0 ? `${t.toFixed(1)}h` : '—';
+    }
+    get drillTsTotalNonBillableHrs() {
+        const t = this.drillTsRecords
+            .filter(r => (r.Billing_Status__c||'').toLowerCase().includes('non'))
+            .reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        return t > 0 ? `${t.toFixed(1)}h` : '—';
+    }
+    get drillTsTotalShadowHrs() {
+        const t = this.drillTsRecords
+            .filter(r => (r.Billing_Status__c||'').toLowerCase() === 'shadow')
+            .reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        return t > 0 ? `${t.toFixed(1)}h` : '—';
+    }
+    get drillTsTotalAllHrs() {
+        const t = this.drillTsRecords.reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        return t > 0 ? `${t.toFixed(1)}h` : '—';
+    }
+    get drillTsTotalRegularHrs() {
+        const t = this.drillTsRecords.reduce((s,r) => s + (parseFloat(r.Regular_Hours__c) || 0), 0);
+        return t > 0 ? `${t.toFixed(1)}h` : '—';
+    }
+    get drillTsTotalOvertimeHrs() {
+        const t = this.drillTsRecords.reduce((s,r) => s + (parseFloat(r.Overtime_Hours__c) || 0), 0);
+        return t > 0 ? `${t.toFixed(1)}h` : '—';
+    }
+    // Productivity rate for individual drill-down: approved billable / total logged * 100
+    get drillTsProdRate() {
+        const totalLogged = this.drillTsRecords.reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        if (totalLogged === 0) return '0%';
+        const approved = this.drillTsRecords
+            .filter(r => (r.Approval_Status__c||'').toLowerCase().includes('approved'))
+            .reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        return `${Math.round((approved / totalLogged) * 100)}%`;
+    }
+    get drillTsProdClass() {
+        const totalLogged = this.drillTsRecords.reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        if (totalLogged === 0) return 'sum-rate bad';
+        const approved = this.drillTsRecords
+            .filter(r => (r.Approval_Status__c||'').toLowerCase().includes('approved'))
+            .reduce((s,r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        const pct = Math.round((approved / totalLogged) * 100);
+        return pct >= 80 ? 'sum-rate good' : pct >= 60 ? 'sum-rate warn' : 'sum-rate bad';
+    }
+    get drillTsHasTotals() { return this.drillTsRecords.length > 0; }
+
     // Employee tabs
     get isAttendanceTab() { return this.activeTab==='attendance'; }
     get isTimesheetTab()  { return this.activeTab==='timesheet'; }
@@ -284,27 +451,126 @@ get tsPillClass()        { return this.pendingTsCount > 0 ? 'pending-pill pendin
     get tabLvClass()   { return `tab-btn${this.activeTab==='leave'     ?' tab-active':''}`; }
     get tabProjClass() { return `tab-btn${this.activeTab==='projects'  ?' tab-active':''}`; }
 
+    // Pending tab classes
+    get pendingLvTabClass()  { return `ptab-btn${this.pendingView==='leave'     ?' ptab-active':''}`; }
+    get pendingTsTabClass()  { return `ptab-btn${this.pendingView==='timesheet' ?' ptab-active':''}`; }
+    get pendingWfhTabClass() { return `ptab-btn${this.pendingView==='wfh'       ?' ptab-active':''}`; }
+    get hasPendingLeave()    { return this.pendingLeaveAll.length > 0; }
+    get hasPendingTs()       { return this.pendingTsAll.length > 0; }
+    get hasPendingWfh()      { return this.pendingWfhAll.length > 0; }
+    get pendingLeaveCount2() { return this.pendingLeaveAll.length; }
+    get pendingTsCount2()    { return this.pendingTsAll.length; }
+    get pendingWfhCount2()   { return this.pendingWfhAll.length; }
+    get isPendingLvTab()  { return this.pendingView==='leave'; }
+    get isPendingTsTab()  { return this.pendingView==='timesheet'; }
+    get isPendingWfhTab() { return this.pendingView==='wfh'; }
 
-    // Add 'pending' to mainView options
-get isPendingView()       { return this.mainView === 'pending'; }
-get pendingViewClass()    { return this.mainView === 'pending' ? 'view-btn view-active' : 'view-btn'; }
-get pendingLvTabClass()   { return `ptab-btn${this.pendingView==='leave'?' ptab-active':''}`; }
-get pendingTsTabClass()   { return `ptab-btn${this.pendingView==='timesheet'?' ptab-active':''}`; }
-get hasPendingLeave()     { return this.pendingLeaveAll.length > 0; }
-get hasPendingTs()        { return this.pendingTsAll.length > 0; }
-get pendingLeaveCount2()  { return this.pendingLeaveAll.length; }
-get pendingTsCount2()     { return this.pendingTsAll.length; }
-get isPendingLvTab() { return this.pendingView === 'leave'; }
-get isPendingTsTab() { return this.pendingView === 'timesheet'; }
+    get approvalPageTitle() {
+        const map = { leave:'Leave Request Approval', timesheet:'Timesheet Entry Approval', wfh:'WFH Request Approval' };
+        return map[this.approvalPageType] || 'Approval';
+    }
+    get approvalPageTypeLabel() {
+        const map = { leave:'Leave Request', timesheet:'Timesheet Entry', wfh:'WFH Request' };
+        return map[this.approvalPageType] || 'Request';
+    }
+    get isApprovalLeave()     { return this.approvalPageType==='leave'; }
+    get isApprovalTimesheet() { return this.approvalPageType==='timesheet'; }
+    get isApprovalWfh()       { return this.approvalPageType==='wfh'; }
 
+    get tsSubTabEntriesClass() { return `ts-subtab-btn${this.tsSubTab==='entries'?' ts-subtab-active':''}`; }
+    get tsSubTabWeeklyClass()  { return `ts-subtab-btn${this.tsSubTab==='weekly' ?' ts-subtab-active':''}`; }
+    get isTsSubTabEntries() { return this.tsSubTab==='entries'; }
+    get isTsSubTabWeekly()  { return this.tsSubTab==='weekly'; }
 
-get isPendingWfhTab()  { return this.pendingView === 'wfh'; }
-get hasPendingWfh()    { return this.pendingWfhAll.length > 0; }
-get pendingWfhCount2() { return this.pendingWfhAll.length; }
-get pendingWfhClass()  { return this.pendingWfhCount > 0 ? 'pending-pill pending-pill--wfh' : 'pending-pill pending-pill--wfh pending-pill--zero'; }
-
-// Update totalPendingCount getter:
-get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + this.pendingWfhCount; }
+    get weeklyGroups() {
+        if (!this.pendingTsAll || !this.pendingTsAll.length) return [];
+        const getWeekStart = (dateStr) => {
+            if (!dateStr) return null;
+            const d = new Date(dateStr);
+            if (isNaN(d.getTime())) return null;
+            const day = d.getDay();
+            const diff = day === 0 ? -6 : 1 - day;
+            const mon = new Date(d);
+            mon.setDate(d.getDate() + diff);
+            mon.setHours(0, 0, 0, 0);
+            return mon;
+        };
+        const getWeekEnd = (weekStart) => {
+            const fri = new Date(weekStart);
+            fri.setDate(weekStart.getDate() + 4);
+            return fri;
+        };
+        const fmtShort = (d) => {
+            if (!d) return '—';
+            return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+        };
+        const parseHrs = (val) => parseFloat(String(val || '0').replace('h', '')) || 0;
+        const hDisp = (h) => h > 0 ? `${h.toFixed(1)}h` : '—';
+        const weekMap = {};
+        for (const ts of this.pendingTsAll) {
+            const rawDate = ts.rawDate || ts.date;
+            const ws = getWeekStart(rawDate);
+            if (!ws) continue;
+            const weekKey = ws.toISOString().substring(0, 10);
+            if (!weekMap[weekKey]) weekMap[weekKey] = { weekStart: ws, entries: [] };
+            weekMap[weekKey].entries.push(ts);
+        }
+        const sortedKeys = Object.keys(weekMap).sort((a, b) => b.localeCompare(a));
+        const totalWeeks = sortedKeys.length;
+        return sortedKeys.map((weekKey, idx) => {
+            const { weekStart, entries } = weekMap[weekKey];
+            const weekEnd = getWeekEnd(weekStart);
+            const isExpanded = this.expandedWeekKeys[weekKey] !== false;
+            const empMap = {};
+            for (const e of entries) {
+                const empIdentifier = e.empId || e.empName || 'unknown';
+                const empKey = `${weekKey}_${empIdentifier}`;
+                if (!empMap[empKey]) {
+                    empMap[empKey] = { empKey, empName: e.empName, empId: e.empId, empInitials: e.empInitials, entries: [], totalHrs: 0, billableHrs: 0, nonBillHrs: 0, shadowHrs: 0, pendingCount: 0, isProcessing: this.weeklyBulkProcessing[empKey] || false };
+                }
+                empMap[empKey].entries.push(e);
+                const hrs = parseHrs(e.totalHrs);
+                empMap[empKey].totalHrs += hrs;
+                const billing = (e.billingStatus || '').toLowerCase().trim();
+                if (billing === 'billable') empMap[empKey].billableHrs += hrs;
+                else if (billing.includes('non') || billing === 'non-billable') empMap[empKey].nonBillHrs += hrs;
+                else if (billing === 'shadow') empMap[empKey].shadowHrs += hrs;
+                if (e.isPending) empMap[empKey].pendingCount++;
+            }
+            const employeeRows = Object.values(empMap).map(er => ({
+                ...er,
+                entryCount: er.entries.length,
+                hasPendingEntries: er.pendingCount > 0,
+                totalHrsDisplay: hDisp(er.totalHrs),
+                billableHrsDisplay: hDisp(er.billableHrs),
+                nonBillHrsDisplay: hDisp(er.nonBillHrs),
+                shadowHrsDisplay: hDisp(er.shadowHrs),
+                entries: er.entries.map(te => ({
+                    ...te,
+                    isDone: te.doneStatus != null,
+                    doneLabel: te.doneStatus,
+                    doneClass: te.doneStatus === 'Approved' ? 'done-badge done-badge--approved' : 'done-badge done-badge--rejected',
+                    entryRowClass: te.doneStatus ? `weekly-entry-row weekly-entry-row--${te.doneStatus.toLowerCase()}` : 'weekly-entry-row',
+                })),
+            }));
+            const totalHrs = entries.reduce((s, e) => s + parseHrs(e.totalHrs), 0);
+            const pendingCount = entries.filter(e => e.isPending).length;
+            return {
+                weekKey,
+                weekLabel: `Week ${totalWeeks - idx}`,
+                dateRange: `${fmtShort(weekStart)} – ${fmtShort(weekEnd)}`,
+                entryCount: entries.length,
+                empCount: Object.keys(empMap).length,
+                totalHrsDisplay: hDisp(totalHrs),
+                pendingCount,
+                hasPending: pendingCount > 0,
+                isExpanded,
+                collapseIcon: isExpanded ? '▾' : '▸',
+                employeeRows,
+            };
+        });
+    }
+    get weeklyGroupCount() { return this.weeklyGroups.length; }
 
     // ═════════════════════════════════════════════════
     //  WIRE — TEAM MEMBERS
@@ -312,10 +578,11 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
     @wire(getMyTeamMembers)
     wiredTeam({ data, error }) {
         if (data) {
-            if (!data.length) { this.noTeamMembers=true; return; }
-            this.teamMembers = data.map((e,i)=>({
-                ...e, initials:this._initials(e.Name), accentColor:COLORS[i%COLORS.length],
-                isSelected:false, cardClass:'emp-card',
+            this.noTeamMembers = false;
+            if (!data.length) { this.noTeamMembers = true; return; }
+            this.teamMembers = data.map((e, i) => ({
+                ...e, initials: this._initials(e.Name), accentColor: COLORS[i % COLORS.length],
+                isSelected: false, cardClass: 'emp-card',
             }));
             this._loadSummary();
             this._loadPendingCounts();
@@ -339,10 +606,52 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
             this.employmentStatusOptions = statuses.map(v=>({label:v,value:v}));
             this._picklistsLoaded = true;
         } catch(e) {
-            // Graceful fallback — empty arrays show no options; user sees "no options" rather than wrong options
-            this.roleOptions             = [];
+            this.roleOptions = [];
             this.employmentStatusOptions = [];
         }
+    }
+
+    // ═════════════════════════════════════════════════
+    //  ✅ CHANGE 1: DROPDOWN HANDLERS
+    // ═════════════════════════════════════════════════
+    handleAttMonthDropdownToggle(event) {
+        event.stopPropagation();
+        this.showAttMonthDropdown = !this.showAttMonthDropdown;
+        this.showTsMonthDropdown  = false;
+    }
+    handleTsMonthDropdownToggle(event) {
+        event.stopPropagation();
+        this.showTsMonthDropdown  = !this.showTsMonthDropdown;
+        this.showAttMonthDropdown = false;
+    }
+    handleAttMonthDropdownSelect(event) {
+        event.stopPropagation();
+        const view = event.currentTarget.dataset.view;
+        this.summaryView = view;
+        this.showAttMonthDropdown = false;
+        this.showMoreMonths = false;
+        this._loadSummaryAtt();
+        // ✅ CHANGE 2: If drill is open, update its view to match
+        if (this.drillEmp) {
+            this.drillView = view;
+            this._loadDrillData(this.drillEmp.contactId);
+        }
+    }
+    handleTsMonthDropdownSelect(event) {
+        event.stopPropagation();
+        const view = event.currentTarget.dataset.view;
+        this.tsView = view;
+        this.showTsMonthDropdown = false;
+        this._syncWeeklyReportDateFromTsView();
+        this._loadTsSummary();
+        if (this.isTsModeWeeklyReport) {
+            this._loadWeeklyReport();
+        }
+    }
+    // Close dropdowns when clicking outside
+    handlePageClick() {
+        this.showAttMonthDropdown = false;
+        this.showTsMonthDropdown  = false;
     }
 
     // ═════════════════════════════════════════════════
@@ -370,19 +679,631 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
         if (this.drillEmp) this.drillTab=this.activeSummaryTab==='timesheet'?'timesheet':'attendance';
     }
     handleMainViewChange(event) {
-        this.mainView=event.currentTarget.dataset.view;
-        if (this.mainView==='summary'&&this.teamMembers.length) this._loadSummary();
-        if (this.mainView === 'pending'  && this.teamMembers.length) this._loadPendingAll();
+        const v = event.currentTarget.dataset.view;
+        this.mainView = v;
+        this._isApprovalPage = false;
+        this.showAttMonthDropdown = false;
+        this.showTsMonthDropdown  = false;
+        if (v==='summary'&&this.teamMembers.length) this._loadSummary();
+        if (v==='pending'&&this.teamMembers.length) this._loadPendingAll();
     }
     handleSummaryViewChange(event) {
         const tbl=event.currentTarget.dataset.tbl, view=event.currentTarget.dataset.view;
-        if (tbl==='att') { this.summaryView=view; this._loadSummaryAtt(); }
-        else             { this.tsView=view; this._loadTsSummary(); }
+        if (tbl==='att') {
+            this.summaryView=view;
+            this.showAttMonthDropdown=false;
+            this._loadSummaryAtt();
+            // ✅ CHANGE 2: sync drill view
+            if (this.drillEmp) {
+                this.drillView = view;
+                this._loadDrillData(this.drillEmp.contactId);
+            }
+        } else {
+            this.tsView=view;
+            this.showTsMonthDropdown=false;
+            this._syncWeeklyReportDateFromTsView();
+            this._loadTsSummary();
+            if (this.isTsModeWeeklyReport) {
+                this._loadWeeklyReport();
+            }
+        }
     }
 
-    handlePendingTabChange(event) {
-    this.pendingView = event.currentTarget.dataset.tab;
-}
+    // ═════════════════════════════════════════════════
+    //  WEEKLY TIMESHEET REPORT & EXPORT HANDLERS
+    // ═════════════════════════════════════════════════
+    handleTsModeChange(event) {
+        const mode = event.currentTarget.dataset.mode;
+        this.tsDisplayMode = mode;
+        if (mode === 'weeklyReport') {
+            this._syncWeeklyReportDateFromTsView();
+            this._loadWeeklyReport();
+        }
+    }
+
+    handleWeeklyReportPrevWeek() {
+        const d = new Date(this.weeklyReportTargetDate);
+        d.setDate(d.getDate() - 7);
+        this.weeklyReportTargetDate = d;
+        this._syncTsViewFromWeeklyReportDate();
+        this._loadWeeklyReport();
+    }
+
+    handleWeeklyReportNextWeek() {
+        const d = new Date(this.weeklyReportTargetDate);
+        d.setDate(d.getDate() + 7);
+        this.weeklyReportTargetDate = d;
+        this._syncTsViewFromWeeklyReportDate();
+        this._loadWeeklyReport();
+    }
+
+    handleWeeklyReportCurrentWeek() {
+        this.weeklyReportTargetDate = new Date();
+        this._syncTsViewFromWeeklyReportDate();
+        this._loadWeeklyReport();
+    }
+
+    handleWeeklyReportEmpFilter(event) {
+        this.weeklyReportSelectedEmpId = event.target.value || '';
+        this._loadWeeklyReport();
+    }
+
+    async _loadWeeklyReport() {
+        if (!this.teamMembers || !this.teamMembers.length) return;
+        this.weeklyReportLoading = true;
+        try {
+            const startStr = this._fmtYMD(this.weeklyReportStartDate);
+            const endStr = this._fmtYMD(this.weeklyReportEndDate);
+            const contactIds = this.teamMembers.map(e => e.Id);
+            const selectedContactId = this.weeklyReportSelectedEmpId || null;
+
+            const rows = await getTeamWeeklyTimesheetReport({
+                contactIds,
+                startDate: startStr,
+                endDate: endStr,
+                selectedContactId
+            });
+
+            this.weeklyReportRows = (rows || []).map(r => {
+                const billing = (r.billingStatus || 'Billable').toLowerCase().replace(/[^a-z]/g, '_');
+                const status = (r.status || 'Draft').toLowerCase().replace(/\s+/g, '_');
+                return {
+                    ...r,
+                    billingBadge: `status-badge billing-${billing}`,
+                    statusBadge: `status-badge status-${status}`
+                };
+            });
+        } catch (err) {
+            this._toast('Error', 'Failed to load weekly report: ' + (err.body?.message || err.message), 'error');
+            this.weeklyReportRows = [];
+        } finally {
+            this.weeklyReportLoading = false;
+        }
+    }
+
+    handleDownloadWeeklyReport() {
+        if (!this.weeklyReportRows || !this.weeklyReportRows.length) {
+            this._toast('Info', 'No timesheet records available to export for this week.', 'info');
+            return;
+        }
+
+        try {
+            const weekNum = this.weeklyReportWeekNumber;
+            const yr = this.weeklyReportStartDate.getFullYear();
+            const startStr = this._fmtWeekDate(this.weeklyReportStartDate);
+            const endStr = this._fmtWeekDate(this.weeklyReportEndDate);
+            const bannerTitle = `Weekly TS Report of week ${weekNum}, ${yr}: ${startStr} - ${endStr}`;
+
+            const zipBytes = this.generateWeeklyReportXLSX(this.weeklyReportRows, bannerTitle, this.weeklyReportTotalHours);
+            const filename = `Weekly_TS_Report_Week_${weekNum}_${yr}.xlsx`;
+            this.downloadXlsx(zipBytes, filename);
+            this._toast('Success', 'Weekly Timesheet Report (.xlsx) downloaded successfully.', 'success');
+        } catch (err) {
+            this._toast('Error', 'Failed to export Excel report: ' + (err.body?.message || err.message), 'error');
+        }
+    }
+
+    /**
+     * Generates genuine formatted OpenXML (.xlsx) spreadsheet with:
+     * - Row 1: Merged Salesforce Blue banner (#0070D2) with custom professional title
+     * - Row 2: Table headers in Salesforce Blue (#0070D2) with bold white text
+     * - Rows 3+: Data rows with color-coded status badges and borders
+     * - Last Row: Summary Total row
+     */
+    generateWeeklyReportXLSX(rows, bannerTitle, totalHours) {
+        const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+        const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+        const wbRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+        const workbook = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="Weekly Timesheet Report" sheetId="1" r:id="rId1"/>
+  </sheets>
+</workbook>`;
+
+        const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="7">
+    <font><sz val="10"/><name val="Calibri"/><color rgb="FF181818"/></font>
+    <font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>
+    <font><b/><sz val="15"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF2E844A"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFB86700"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FFEA001E"/></font>
+    <font><b/><sz val="10"/><name val="Calibri"/><color rgb="FF181818"/></font>
+  </fonts>
+  <fills count="7">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0070D2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE8F5E8"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFFFE5"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFDE8E8"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF3F3F3"/></patternFill></fill>
+  </fills>
+  <borders count="3">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFD8DDE6"/></left>
+      <right style="thin"><color rgb="FFD8DDE6"/></right>
+      <top style="thin"><color rgb="FFD8DDE6"/></top>
+      <bottom style="thin"><color rgb="FFD8DDE6"/></bottom>
+    </border>
+    <border>
+      <left style="thin"><color rgb="FF005FB2"/></left>
+      <right style="thin"><color rgb="FF005FB2"/></right>
+      <top style="thin"><color rgb="FF005FB2"/></top>
+      <bottom style="thin"><color rgb="FF005FB2"/></bottom>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="10">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center" wrapText="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="2" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center" indent="1"/>
+    </xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="5" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="left" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="6" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+    <xf numFmtId="0" fontId="0" fillId="6" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1">
+      <alignment horizontal="center" vertical="center"/>
+    </xf>
+  </cellXfs>
+</styleSheet>`;
+
+        let sheetDataXml = '';
+
+        // Row 1: Merged Title Banner in Salesforce Blue
+        sheetDataXml += '<row r="1" ht="36" customHeight="1">';
+        sheetDataXml += `<c r="A1" t="inlineStr" s="2"><is><t>${this.escapeXml(bannerTitle)}</t></is></c>`;
+        for (let c = 2; c <= 8; c++) {
+            sheetDataXml += `<c r="${this.getColumnLetter(c)}1" s="2"/>`;
+        }
+        sheetDataXml += '</row>';
+
+        // Row 2: Table Column Headers
+        sheetDataXml += '<row r="2" ht="28" customHeight="1">';
+        const headers = ['Employee', 'Department', 'Project', 'Date', 'Task', 'Hours', 'Billing Status', 'Status'];
+        headers.forEach((h, idx) => {
+            const colLetter = this.getColumnLetter(idx + 1);
+            sheetDataXml += `<c r="${colLetter}2" t="inlineStr" s="1"><is><t>${this.escapeXml(h)}</t></is></c>`;
+        });
+        sheetDataXml += '</row>';
+
+        // Rows 3+: Data Rows
+        rows.forEach((r, idx) => {
+            const rowNum = 3 + idx;
+            sheetDataXml += `<row r="${rowNum}" ht="22" customHeight="1">`;
+
+            // A: Employee (left)
+            sheetDataXml += `<c r="A${rowNum}" t="inlineStr" s="0"><is><t>${this.escapeXml(r.employee || '')}</t></is></c>`;
+            // B: Department (left)
+            sheetDataXml += `<c r="B${rowNum}" t="inlineStr" s="0"><is><t>${this.escapeXml(r.department || '')}</t></is></c>`;
+            // C: Project (left)
+            sheetDataXml += `<c r="C${rowNum}" t="inlineStr" s="0"><is><t>${this.escapeXml(r.project || '')}</t></is></c>`;
+            // D: Date (center)
+            sheetDataXml += `<c r="D${rowNum}" t="inlineStr" s="3"><is><t>${this.escapeXml(r.dateStr || '')}</t></is></c>`;
+            // E: Task (left, text wrap)
+            sheetDataXml += `<c r="E${rowNum}" t="inlineStr" s="0"><is><t xml:space="preserve">${this.escapeXml(r.task || '')}</t></is></c>`;
+            // F: Hours (center, numeric)
+            const hrsNum = parseFloat(r.hours) || 0;
+            sheetDataXml += `<c r="F${rowNum}" s="3"><v>${hrsNum}</v></c>`;
+            // G: Billing Status (center)
+            sheetDataXml += `<c r="G${rowNum}" t="inlineStr" s="3"><is><t>${this.escapeXml(r.billingStatus || '')}</t></is></c>`;
+
+            // H: Status (center with color badge styling)
+            const st = (r.status || '').toLowerCase();
+            let statusStyle = 3;
+            if (st.includes('approved')) {
+                statusStyle = 4; // green
+            } else if (st.includes('draft') || st.includes('pending') || st.includes('submit')) {
+                statusStyle = 5; // amber
+            } else if (st.includes('reject')) {
+                statusStyle = 6; // red
+            }
+            sheetDataXml += `<c r="H${rowNum}" t="inlineStr" s="${statusStyle}"><is><t>${this.escapeXml(r.status || 'Draft')}</t></is></c>`;
+
+            sheetDataXml += '</row>';
+        });
+
+        // Last Row: Summary Total Row
+        const totalRowNum = 3 + rows.length;
+        const totalHrsVal = parseFloat(totalHours) || 0;
+        sheetDataXml += `<row r="${totalRowNum}" ht="24" customHeight="1">`;
+        sheetDataXml += `<c r="A${totalRowNum}" t="inlineStr" s="7"><is><t>Total</t></is></c>`;
+        sheetDataXml += `<c r="B${totalRowNum}" s="9"/>`;
+        sheetDataXml += `<c r="C${totalRowNum}" s="9"/>`;
+        sheetDataXml += `<c r="D${totalRowNum}" s="9"/>`;
+        sheetDataXml += `<c r="E${totalRowNum}" s="9"/>`;
+        sheetDataXml += `<c r="F${totalRowNum}" s="8"><v>${totalHrsVal}</v></c>`;
+        sheetDataXml += `<c r="G${totalRowNum}" s="9"/>`;
+        sheetDataXml += `<c r="H${totalRowNum}" s="9"/>`;
+        sheetDataXml += '</row>';
+
+        const colsXml = `<cols>
+    <col min="1" max="1" width="24" customWidth="1"/>
+    <col min="2" max="2" width="16" customWidth="1"/>
+    <col min="3" max="3" width="22" customWidth="1"/>
+    <col min="4" max="4" width="14" customWidth="1"/>
+    <col min="5" max="5" width="42" customWidth="1"/>
+    <col min="6" max="6" width="10" customWidth="1"/>
+    <col min="7" max="7" width="16" customWidth="1"/>
+    <col min="8" max="8" width="16" customWidth="1"/>
+  </cols>`;
+
+        const sheet1 = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews>
+    <sheetView tabSelected="1" workbookViewId="0">
+      <pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/>
+    </sheetView>
+  </sheetViews>
+  ${colsXml}
+  <sheetData>
+    ${sheetDataXml}
+  </sheetData>
+  <mergeCells count="1">
+    <mergeCell ref="A1:H1"/>
+  </mergeCells>
+</worksheet>`;
+
+        const files = [
+            { name: '[Content_Types].xml', data: contentTypes },
+            { name: '_rels/.rels', data: rels },
+            { name: 'xl/_rels/workbook.xml.rels', data: wbRels },
+            { name: 'xl/workbook.xml', data: workbook },
+            { name: 'xl/styles.xml', data: styles },
+            { name: 'xl/worksheets/sheet1.xml', data: sheet1 }
+        ];
+
+        return this.createZip(files);
+    }
+
+    /**
+     * Download the xlsx bytes as a file
+     */
+    downloadXlsx(zipBytes, fileName) {
+        let blob;
+        let url;
+        try {
+            blob = new Blob([zipBytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            url = URL.createObjectURL(blob);
+        } catch (e1) {
+            blob = new Blob([zipBytes], { type: 'text/plain' });
+            url = URL.createObjectURL(blob);
+        }
+
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileName;
+        link.style.display = 'none';
+
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        setTimeout(() => {
+            URL.revokeObjectURL(url);
+        }, 1000);
+    }
+
+    escapeXml(value) {
+        if (value === null || value === undefined) {
+            return '';
+        }
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&apos;');
+    }
+
+    getColumnLetter(colIndex) {
+        let letter = '';
+        let temp = colIndex;
+        while (temp > 0) {
+            const mod = (temp - 1) % 26;
+            letter = String.fromCharCode(65 + mod) + letter;
+            temp = Math.floor((temp - mod) / 26);
+        }
+        return letter;
+    }
+
+    createZip(files) {
+        const encoder = new TextEncoder();
+        const fileEntries = [];
+        let localHeadersSize = 0;
+
+        for (const file of files) {
+            const nameBytes = encoder.encode(file.name);
+            const dataBytes = typeof file.data === 'string' ? encoder.encode(file.data) : file.data;
+            const crc = this.crc32(dataBytes);
+            fileEntries.push({
+                nameBytes,
+                dataBytes,
+                crc,
+                uncompressedSize: dataBytes.length,
+                compressedSize: dataBytes.length,
+                offset: localHeadersSize
+            });
+            localHeadersSize += 30 + nameBytes.length + dataBytes.length;
+        }
+
+        let centralDirSize = 0;
+        for (const entry of fileEntries) {
+            centralDirSize += 46 + entry.nameBytes.length;
+        }
+
+        const totalSize = localHeadersSize + centralDirSize + 22;
+        const buffer = new Uint8Array(totalSize);
+        const view = new DataView(buffer.buffer);
+        let pos = 0;
+
+        // Local File Headers + Data
+        for (const entry of fileEntries) {
+            view.setUint32(pos, 0x04034b50, true); pos += 4;
+            view.setUint16(pos, 20, true); pos += 2;
+            view.setUint16(pos, 0x0800, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint32(pos, entry.crc, true); pos += 4;
+            view.setUint32(pos, entry.compressedSize, true); pos += 4;
+            view.setUint32(pos, entry.uncompressedSize, true); pos += 4;
+            view.setUint16(pos, entry.nameBytes.length, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            buffer.set(entry.nameBytes, pos); pos += entry.nameBytes.length;
+            buffer.set(entry.dataBytes, pos); pos += entry.dataBytes.length;
+        }
+
+        const centralDirOffset = pos;
+
+        // Central Directory
+        for (const entry of fileEntries) {
+            view.setUint32(pos, 0x02014b50, true); pos += 4;
+            view.setUint16(pos, 20, true); pos += 2;
+            view.setUint16(pos, 20, true); pos += 2;
+            view.setUint16(pos, 0x0800, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint32(pos, entry.crc, true); pos += 4;
+            view.setUint32(pos, entry.compressedSize, true); pos += 4;
+            view.setUint32(pos, entry.uncompressedSize, true); pos += 4;
+            view.setUint16(pos, entry.nameBytes.length, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint16(pos, 0, true); pos += 2;
+            view.setUint32(pos, 0, true); pos += 4;
+            view.setUint32(pos, entry.offset, true); pos += 4;
+            buffer.set(entry.nameBytes, pos); pos += entry.nameBytes.length;
+        }
+
+        // End of Central Directory
+        view.setUint32(pos, 0x06054b50, true); pos += 4;
+        view.setUint16(pos, 0, true); pos += 2;
+        view.setUint16(pos, 0, true); pos += 2;
+        view.setUint16(pos, fileEntries.length, true); pos += 2;
+        view.setUint16(pos, fileEntries.length, true); pos += 2;
+        view.setUint32(pos, centralDirSize, true); pos += 4;
+        view.setUint32(pos, centralDirOffset, true); pos += 4;
+        view.setUint16(pos, 0, true); pos += 2;
+
+        return buffer;
+    }
+
+    crc32(bytes) {
+        if (!this._crcTable) {
+            const table = new Uint32Array(256);
+            for (let n = 0; n < 256; n++) {
+                let c = n;
+                for (let k = 0; k < 8; k++) {
+                    c = ((c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1));
+                }
+                table[n] = c;
+            }
+            this._crcTable = table;
+        }
+        let crc = 0 ^ (-1);
+        for (let i = 0; i < bytes.length; i++) {
+            crc = (crc >>> 8) ^ this._crcTable[(crc ^ bytes[i]) & 0xFF];
+        }
+        return (crc ^ (-1)) >>> 0;
+    }
+
+    handleDownloadDrillTs() {
+        if (!this.drillTsRecords || !this.drillTsRecords.length) {
+            this._toast('Info', 'No timesheet records to export.', 'info');
+            return;
+        }
+        const empName = this.drillEmp ? this.drillEmp.name : 'Employee';
+        const escapeCsv = (val) => {
+            if (val == null) return '""';
+            const str = String(val).replace(/"/g, '""');
+            return `"${str}"`;
+        };
+
+        let csv = '';
+        csv += 'Employee,Department,Project,Date,Task,Hours,Billing Status,Status\r\n';
+
+        this.drillTsRecords.forEach(r => {
+            const row = [
+                escapeCsv(empName),
+                escapeCsv('Salesforce'),
+                escapeCsv(r.projectName),
+                escapeCsv(r.Date__c),
+                escapeCsv(r.Tasks__c),
+                parseFloat(r.Total_Hours__c) || 0,
+                escapeCsv(r.Billing_Status__c),
+                escapeCsv(r.Approval_Status__c || r.Status__c || 'Draft')
+            ];
+            csv += row.join(',') + '\r\n';
+        });
+
+        const totalHrs = this.drillTsRecords.reduce((s, r) => s + (parseFloat(r.Total_Hours__c) || 0), 0);
+        csv += `Total,,,,,${totalHrs.toFixed(1)},,\r\n`;
+
+        const filename = `Timesheet_${empName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${this.drillPeriodLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`;
+        this._triggerDownload(csv, filename);
+        this._toast('Success', `${empName}'s Timesheet downloaded successfully.`, 'success');
+    }
+
+    _triggerDownload(csvContent, filename) {
+        const universalBOM = '\uFEFF';
+        try {
+            // LWS requires an explicitly whitelisted MIME type like 'text/plain'
+            // UTF-8 BOM (\uFEFF) ensures Excel properly handles characters
+            const blob = new Blob([universalBOM + csvContent], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+
+            // Delay revoke to give browser time to start the download
+            // eslint-disable-next-line @lwc/lwc/no-async-operation
+            setTimeout(() => {
+                URL.revokeObjectURL(url);
+            }, 1000);
+        } catch (e) {
+            // Fallback using Data URI if Blob/Object URL is restricted
+            const link = document.createElement('a');
+            link.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(universalBOM + csvContent);
+            link.download = filename;
+            link.target = '_blank';
+            link.style.display = 'none';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+    }
+
+    _syncWeeklyReportDateFromTsView() {
+        const now = new Date();
+        const yr = now.getFullYear();
+        if (this.tsView === 'today' || this.tsView === 'weekly') {
+            this.weeklyReportTargetDate = new Date();
+        } else if (this.tsView?.startsWith('month_')) {
+            const mi = parseInt(this.tsView.substring(6), 10);
+            if (!isNaN(mi)) {
+                if (mi === now.getMonth()) {
+                    this.weeklyReportTargetDate = new Date();
+                } else {
+                    this.weeklyReportTargetDate = new Date(yr, mi, 1);
+                }
+            }
+        }
+    }
+
+    _syncTsViewFromWeeklyReportDate() {
+        if (!this.weeklyReportTargetDate) return;
+        const mon = this._getMonday(this.weeklyReportTargetDate);
+        const m = mon.getMonth();
+        this.tsView = `month_${m}`;
+    }
+
+    _getMonday(d) {
+        const date = new Date(d);
+        const day = date.getDay();
+        const diff = (day === 0 ? -6 : 1) - day;
+        date.setDate(date.getDate() + diff);
+        date.setHours(0, 0, 0, 0);
+        return date;
+    }
+    _getSunday(monday) {
+        const sun = new Date(monday);
+        sun.setDate(monday.getDate() + 6);
+        sun.setHours(23, 59, 59, 999);
+        return sun;
+    }
+    _getISOWeek(d) {
+        const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+        const dayNum = date.getUTCDay() || 7;
+        date.setUTCDate(date.getUTCDate() + 4 - dayNum);
+        const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
+        return Math.ceil((((date - yearStart) / 86400000) + 1) / 7);
+    }
+    _fmtWeekDate(d) {
+        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+    _fmtYMD(d) {
+        const yr = d.getFullYear();
+        const mo = String(d.getMonth() + 1).padStart(2, '0');
+        const dy = String(d.getDate()).padStart(2, '0');
+        return `${yr}-${mo}-${dy}`;
+    }
+
+    handlePendingTabChange(event) { this.pendingView=event.currentTarget.dataset.tab; }
+
+    handleApprovalPageBack() {
+        this._isApprovalPage = false;
+        this.mainView = 'pending';
+    }
 
     // ═════════════════════════════════════════════════
     //  SUMMARY ROW CLICK
@@ -397,8 +1318,15 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
         }
         this.drillEmp={contactId:cId,name:member.Name,employeeId:member.Employee_Id__c||'',initials:member.initials};
         this.drillTab=type==='ts'?'timesheet':'attendance';
-        this.drillView=`month_${new Date().getMonth()}`;
-        this._resetAllFilters(); this._highlightRows(cId); this._loadDrillData(cId);
+        // ✅ CHANGE 2: Drill inherits the current summary month — NOT default to current month
+        this.drillView = type==='ts' ? this.tsView : this.summaryView;
+        // Normalise tsView 'monthly' → actual month key for drill
+        if (this.drillView === 'monthly') {
+            this.drillView = `month_${new Date().getMonth()}`;
+        }
+        this._resetAllFilters();
+        this._highlightRows(cId);
+        this._loadDrillData(cId);
         // eslint-disable-next-line @lwc/lwc/no-async-operation
         setTimeout(()=>{ this._scrollToDrillPanel(); },120);
     }
@@ -416,10 +1344,94 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
     //  DRILL PANEL CONTROLS
     // ═════════════════════════════════════════════════
     handleDrillClose() { this.drillEmp=null; this.showFilterPopup=false; this._clearRowHighlights(); this._resetAllFilters(); }
-    handleDrillTabChange(event) { this.drillTab=event.currentTarget.dataset.tab; this.showFilterPopup=false; this._resetAllFilters(); this._applyDrillFilter(); }
+    handleDrillTabChange(event) {
+        this.drillTab=event.currentTarget.dataset.tab;
+        this.showFilterPopup=false;
+        this._resetAllFilters();
+        this._applyDrillFilter();
+    }
+    // ✅ CHANGE 2: handleDrillViewChange still exists but drill panel no longer shows month buttons
+    // Kept for any programmatic use
     handleDrillViewChange(event) {
-        this.drillView=event.currentTarget.dataset.view; this.showFilterPopup=false;
+        this.drillView=event.currentTarget.dataset.view;
+        this.showFilterPopup=false;
         if (this.drillEmp) this._loadDrillData(this.drillEmp.contactId); else this._applyDrillFilter();
+    }
+
+    // Weekly sub-tab
+    handleTsSubTabChange(event) { this.tsSubTab = event.currentTarget.dataset.subtab; }
+    handleWeekGroupToggle(event) {
+        const weekKey = event.currentTarget.dataset.weekkey;
+        const current = this.expandedWeekKeys[weekKey];
+        const next = current === false ? true : false;
+        this.expandedWeekKeys = { ...this.expandedWeekKeys, [weekKey]: next };
+    }
+    handleApprovalCommentsChange(event)    { this.approvalComments    = event.target.value; }
+    handleApprovalMailBodyChange(event)    { this.approvalMailBody    = event.target.value; }
+    handleApprovalMailSubjectChange(event) { this.approvalMailSubject = event.target.value; }
+
+    async handleWeeklyBulkApprove(event) {
+        const empKey = event.currentTarget.dataset.empkey;
+        const toApprove = this._getEmpWeekEntries(empKey).filter(e => e.isPending);
+        if (!toApprove.length) return;
+        this.weeklyBulkProcessing = { ...this.weeklyBulkProcessing, [empKey]: true };
+        try {
+            for (const ts of toApprove) {
+                await updateTimesheetStatus({ timesheetEntryId: ts.id, newStatus: 'Approved', comments: '' });
+            }
+            this._toast('Done', `${toApprove.length} timesheet entries approved.`, 'success');
+            this.pendingTsAll = this.pendingTsAll.map(e => {
+                const isTarget = toApprove.some(t => t.id === e.id);
+                return isTarget ? { ...e, isPending: false, isProcessing: false, doneStatus: 'Approved' } : e;
+            });
+            this._loadPendingCounts();
+        } catch (err) {
+            this._toast('Error', err.body?.message || err.message, 'error');
+        } finally {
+            this.weeklyBulkProcessing = { ...this.weeklyBulkProcessing, [empKey]: false };
+        }
+    }
+
+    async handlePendingRejectConfirm() {
+        if (!this.pendingRejectReason?.trim()) { this._toast('Required', 'Please enter a rejection reason.', 'warning'); return; }
+        this.showRejectModalPending = false;
+        const reason = this.pendingRejectReason.trim();
+        this.pendingRejectReason = '';
+        if (this.pendingRejectTargetId === '__bulk_weekly__') {
+            const ids = this._weeklyBulkRejectIds || [];
+            const empKey = this._weeklyBulkRejectEmpKey;
+            this._weeklyBulkRejectIds = null;
+            this._weeklyBulkRejectEmpKey = null;
+            this.pendingRejectTargetId = null;
+            this.weeklyBulkProcessing = { ...this.weeklyBulkProcessing, [empKey]: true };
+            try {
+                for (const id of ids) { await updateTimesheetStatus({ timesheetEntryId: id, newStatus: 'Rejected', comments: reason }); }
+                this._toast('Done', `${ids.length} timesheet entries rejected.`, 'success');
+                this.pendingTsAll = this.pendingTsAll.map(e => { const isTarget = ids.includes(e.id); return isTarget ? { ...e, isPending: false, isProcessing: false, doneStatus: 'Rejected' } : e; });
+                this._loadPendingCounts();
+            } catch (err) { this._toast('Error', err.body?.message || err.message, 'error'); }
+            finally { this.weeklyBulkProcessing = { ...this.weeklyBulkProcessing, [empKey]: false }; }
+            return;
+        }
+        const id = this.pendingRejectTargetId;
+        this.pendingRejectTargetId = null;
+        if (this.pendingRejectIsWfh) { this.pendingRejectIsWfh = false; await this._doPendingWfh(id, 'Rejected', reason); }
+        else if (this.pendingRejectIsTs) { await this._doPendingTs(id, 'Rejected', reason); }
+        else { await this._doPendingLeave(id, 'Rejected', reason); }
+    }
+
+    _getEmpWeekEntries(empKey) {
+        const parts = empKey.split('_');
+        const weekDateStr = parts[0];
+        const empId = parts.slice(1).join('_');
+        const ws = new Date(weekDateStr);
+        const we = new Date(ws); we.setDate(ws.getDate() + 6);
+        return this.pendingTsAll.filter(e => {
+            const matchEmp = (e.empId || e.empName) === empId;
+            if (!matchEmp) return false;
+            const d = new Date(e.rawDate);
+            return d >= ws && d <= we;
+        });
     }
 
     // ═════════════════════════════════════════════════
@@ -442,16 +1454,23 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
                     wfhStatus:r.WFH_Approval_Status__c||'—',odStatus:r.OD_Approval_Status__c||'—',
                     statusBadge:`status-badge status-${(r.Status__c||'').toLowerCase().replace(/\s+/g,'_')}`,_dateVal:dv};
             });
-            this._rawDrillTs=tsE.map(e=>({...e,
-                displayDate:this._fmtDate(e.Date__c),
-                displayStart:e.Start_Time__c?this._fmtTime(e.Start_Time__c):'—',
-                displayEnd:e.End_Time__c?this._fmtTime(e.End_Time__c):'—',
-                totalHrs:e.Total_Hours__c!=null?`${e.Total_Hours__c}h`:'—',
-                projectName:e.Project__r?.Name||e.Project__c||'—',
-                billingBadge:`status-badge billing-${(e.Billing_Status__c||'default').toLowerCase().replace(/[^a-z]/g,'_')}`,
-                statusBadge:`status-badge status-${(e.Status__c||'').toLowerCase()}`,
-                approvalBadge:`status-badge status-${(e.Approval_Status__c||'').toLowerCase().replace(/\s+/g,'_')}`,
-                _dateVal:e.Date__c}));
+            this._rawDrillTs=tsE.map(e=>{
+                const taskVal = e.Tasks__c || e.Description__c || '—';
+                return {
+                    ...e,
+                    Tasks__c: taskVal,
+                    taskName: taskVal,
+                    displayDate:this._fmtDate(e.Date__c),
+                    displayStart:e.Start_Time__c?this._fmtTime(e.Start_Time__c):'—',
+                    displayEnd:e.End_Time__c?this._fmtTime(e.End_Time__c):'—',
+                    totalHrs:e.Total_Hours__c!=null?`${e.Total_Hours__c}h`:'—',
+                    projectName:e.Project__r?.Name||e.Project__c||'—',
+                    billingBadge:`status-badge billing-${(e.Billing_Status__c||'default').toLowerCase().replace(/[^a-z]/g,'_')}`,
+                    statusBadge:`status-badge status-${(e.Status__c||'').toLowerCase()}`,
+                    approvalBadge:`status-badge status-${(e.Approval_Status__c||'').toLowerCase().replace(/\s+/g,'_')}`,
+                    _dateVal:e.Date__c
+                };
+            });
             this._rawDrillLeave=leaves.map(lv=>({...lv,
                 displayStartDate:this._fmtDate(lv.startDate),displayEndDate:this._fmtDate(lv.endDate),
                 displayApplied:this._fmtDate(lv.appliedDate),
@@ -505,6 +1524,16 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
     }
     _resetAllFilters() { this.attFilterStatus=''; this.tsFilterProject=''; this.tsFilterBilling=''; this.lvFilterType=''; }
 
+    _setPendingLvProcessing(id, processing) {
+        this.pendingLeaveAll = this.pendingLeaveAll.map(r => r.id !== id ? r : { ...r, isPending: !processing, isProcessing: processing });
+    }
+    _setPendingTsProcessing(id, processing) {
+        this.pendingTsAll = this.pendingTsAll.map(r => r.id !== id ? r : { ...r, isPending: !processing, isProcessing: processing });
+    }
+    _setPendingWfhProcessing(id, processing) {
+        this.pendingWfhAll = this.pendingWfhAll.map(r => r.id !== id ? r : { ...r, isPending: !processing, isProcessing: processing });
+    }
+
     // ═════════════════════════════════════════════════
     //  SUMMARY LOADING
     // ═════════════════════════════════════════════════
@@ -524,25 +1553,18 @@ get totalPendingCount() { return this.pendingLeaveCount + this.pendingTsCount + 
         finally { this.summaryLoading=false; }
     }
 
-
-        async _loadPendingCounts() {
-    if (!this.teamMembers.length) return;
-    this.pendingCountsLoading = true;
-    try {
-        const result = await getPendingApprovalCounts({
-            contactIds: this.teamMembers.map(e => e.Id)
-        });
-        this.pendingLeaveCount = result.leaveCount  || 0;
-        this.pendingTsCount    = result.timesheetCount || 0;
-         this.pendingWfhCount   = result.wfhCount       || 0;  
-    } catch(e) {
-        // silent — counts are non-critical
-    } finally {
-        this.pendingCountsLoading = false;
+    async _loadPendingCounts() {
+        if (!this.teamMembers.length) return;
+        this.pendingCountsLoading=true;
+        try {
+            const result=await getPendingApprovalCounts({contactIds:this.teamMembers.map(e=>e.Id)});
+            this.pendingLeaveCount = result.leaveCount      || 0;
+            this.pendingTsCount    = result.timesheetCount  || 0;
+            this.pendingWfhCount   = result.wfhCount        || 0;
+        } catch(e) { /* silent */ }
+        finally { this.pendingCountsLoading=false; }
     }
-}
-
-handleRefreshCounts() { this._loadPendingCounts(); }
+    handleRefreshCounts() { this._loadPendingCounts(); }
 
     async _loadTsSummary() {
         if (!this.teamMembers.length) return;
@@ -563,17 +1585,7 @@ handleRefreshCounts() { this._loadPendingCounts(); }
                 tsRowClass:r.contactId===aid?'sum-row sum-row--active ts-row--active':'sum-row'}));
         } catch(e) {
             this._toast('Info','Timesheet summary unavailable.','warning');
-            this.tsSummaryRows=this.teamMembers.map(m=>({
-                contactId:m.Id,name:m.Name,employeeId:m.Employee_Id__c||'',initials:m.initials,
-                loggedBillable:0,loggedNonBillable:0,loggedShadow:0,loggedTotal:0,
-                approvedBillable:0,approvedNonBillable:0,approvedShadow:0,approvedTotal:0,
-                rejectedBillable:0,rejectedNonBillable:0,rejectedShadow:0,rejectedTotal:0,
-                submitted:0,approved:0,rejected:0,productivityRate:0,prodBillable:0,prodNonBillable:0,prodShadow:0,
-                loggedBillableDisplay:'—',loggedNonBillableDisplay:'—',loggedShadowDisplay:'—',loggedTotalDisplay:'—',
-                approvedBillableDisplay:'—',approvedNonBillableDisplay:'—',approvedShadowDisplay:'—',approvedTotalDisplay:'—',
-                rejectedBillableDisplay:'—',rejectedNonBillableDisplay:'—',rejectedShadowDisplay:'—',rejectedTotalDisplay:'—',
-                prodBillableDisplay:'—',prodNonBillableDisplay:'—',prodShadowDisplay:'—',prodTotalDisplay:'—',
-                prodTotalClass:'sum-rate bad',tsRowClass:'sum-row'}));
+            this.tsSummaryRows=[];
         } finally { this.tsSummaryLoading=false; }
     }
 
@@ -611,18 +1623,25 @@ handleRefreshCounts() { this._loadPendingCounts(); }
             });
             const sheetMap={};
             ts.forEach(r=>{sheetMap[r.Id]=r.Name;});
-            this.timesheetRecords=entries.map(e=>({...e,
-                displayDate:this._fmtDate(e.Date__c),
-                displayStart:e.Start_Time__c?this._fmtTime(e.Start_Time__c):'—',
-                displayEnd:e.End_Time__c?this._fmtTime(e.End_Time__c):'—',
-                regularHrs:e.Regular_Hours__c!=null?`${e.Regular_Hours__c}h`:'—',
-                overtimeHrs:e.Overtime_Hours__c!=null?`${e.Overtime_Hours__c}h`:'—',
-                totalHrs:e.Total_Hours__c!=null?`${e.Total_Hours__c}h`:'—',
-                projectName:e.Project__r?.Name||e.Project__c||'—',
-                tsName:sheetMap[e.Timesheet__c]||e.Timesheet__r?.Name||'—',
-                billingBadge:`status-badge billing-${(e.Billing_Status__c||'default').toLowerCase().replace(/[^a-z]/g,'_')}`,
-                statusBadge:`status-badge status-${(e.Status__c||'').toLowerCase()}`,
-                approvalBadge:`status-badge status-${(e.Approval_Status__c||'').toLowerCase().replace(/\s+/g,'_')}`}));
+            this.timesheetRecords=entries.map(e=>{
+                const taskVal = e.Tasks__c || e.Description__c || '—';
+                return {
+                    ...e,
+                    Tasks__c: taskVal,
+                    taskName: taskVal,
+                    displayDate:this._fmtDate(e.Date__c),
+                    displayStart:e.Start_Time__c?this._fmtTime(e.Start_Time__c):'—',
+                    displayEnd:e.End_Time__c?this._fmtTime(e.End_Time__c):'—',
+                    regularHrs:e.Regular_Hours__c!=null?`${e.Regular_Hours__c}h`:'—',
+                    overtimeHrs:e.Overtime_Hours__c!=null?`${e.Overtime_Hours__c}h`:'—',
+                    totalHrs:e.Total_Hours__c!=null?`${e.Total_Hours__c}h`:'—',
+                    projectName:e.Project__r?.Name||e.Project__c||'—',
+                    tsName:sheetMap[e.Timesheet__c]||e.Timesheet__r?.Name||'—',
+                    billingBadge:`status-badge billing-${(e.Billing_Status__c||'default').toLowerCase().replace(/[^a-z]/g,'_')}`,
+                    statusBadge:`status-badge status-${(e.Status__c||'').toLowerCase()}`,
+                    approvalBadge:`status-badge status-${(e.Approval_Status__c||'').toLowerCase().replace(/\s+/g,'_')}`
+                };
+            });
             this.leaveRequests=this._mapLeaveRecords(lv);
             this.attendanceSummary={...sum,rateDisplay:`${sum.rate}%`};
         } catch(e) { this._toast('Error loading records',e.body?.message,'error'); }
@@ -630,7 +1649,7 @@ handleRefreshCounts() { this._loadPendingCounts(); }
     }
 
     // ═════════════════════════════════════════════════
-    //  LEAVE ACTIONS — FIX: no longer stuck in Processing
+    //  LEAVE ACTIONS (employee tab)
     // ═════════════════════════════════════════════════
     async handleApprove(event) {
         const id=event.currentTarget.dataset.id;
@@ -654,314 +1673,240 @@ handleRefreshCounts() { this._loadPendingCounts(); }
         await this._doLeave(this.pendingRejectId,'Rejected',this.rejectReason.trim());
         this.pendingRejectId=null; this.rejectReason='';
     }
-
     async _doLeave(id,status,reason) {
         try {
             await updateLeaveStatus({leaveRequestId:id,newStatus:status,comments:reason||''});
             this._toast('Done',`Leave request ${status.toLowerCase()} successfully.`,'success');
-
-            // ── FIX: immediately patch local state — no re-query of cacheable method ──
             const newStatus=status.toLowerCase();
             this.leaveRequests=this.leaveRequests.map(r=>{
                 if (r.Id!==id) return r;
-                return {...r,Status__c:status,isPending:false,isProcessing:false,
-                    isApproved:newStatus==='approved',isRejected:newStatus==='rejected',
-                    statusBadge:`status-badge status-${newStatus}`,
-                    cardClass:`leave-card leave-card--${newStatus}`};
+                return {...r,Status__c:status,isPending:false,isProcessing:false,isApproved:newStatus==='approved',isRejected:newStatus==='rejected',statusBadge:`status-badge status-${newStatus}`,cardClass:`leave-card leave-card--${newStatus}`};
             });
-
-            // Background refresh via uncached method after brief delay
             // eslint-disable-next-line @lwc/lwc/no-async-operation
             setTimeout(async()=>{
-                try {
-                    const fresh=await getLeaveRequestsUncached({contactId:this.selectedEmpId});
-                    this.leaveRequests=this._mapLeaveRecords(fresh);
-                } catch(e2) { /* silent — local state already correct */ }
+                try { const fresh=await getLeaveRequestsUncached({contactId:this.selectedEmpId}); this.leaveRequests=this._mapLeaveRecords(fresh); } catch(e2) { /* silent */ }
             },1000);
-
         } catch(e) {
             this._setLeaveProcessing(id,false);
             this._toast('Error',e.body?.message||e.message,'error');
         }
     }
-
     _setLeaveProcessing(id,processing) {
         this.leaveRequests=this.leaveRequests.map(r=>r.Id!==id?r:{...r,isPending:!processing,isProcessing:processing});
     }
 
+    // ═════════════════════════════════════════════════
+    //  PENDING VIEW NAVIGATION
+    // ═════════════════════════════════════════════════
+    handlePendingLeaveClick() { this.mainView='pending'; this.pendingView='leave';     this._isApprovalPage=false; this._loadPendingAll(); }
+    handlePendingTsClick()    { this.mainView='pending'; this.pendingView='timesheet'; this._isApprovalPage=false; this._loadPendingAll(); }
+    handlePendingWfhClick()   { this.mainView='pending'; this.pendingView='wfh';       this._isApprovalPage=false; this._loadPendingAll(); }
 
+    async _loadPendingAll() {
+        if (!this.teamMembers.length) return;
+        this.pendingViewLoading=true;
+        try {
+            const contactIds=this.teamMembers.map(e=>e.Id);
+            let leaves=[],sheets=[],wfhs=[];
+            try { leaves=await getPendingLeaveAll({contactIds}); }     catch(e1){ console.error('leaves',e1); }
+            try { sheets=await getPendingTimesheetAll({contactIds}); } catch(e2){ console.error('sheets',e2); }
+            try { wfhs=await getPendingWfhAll({contactIds}); }         catch(e3){ console.error('wfhs',e3); }
+            this.pendingLeaveAll=(leaves||[]).map(r=>({...r,displayFrom:this._fmtDate(r.startDate),displayTo:this._fmtDate(r.endDate),displayDays:r.isHalfDay?'0.5d':`${r.totalDays}d`,displayType:r.leaveType||'—',displayReason:r.reason||'—',isPending:true,isProcessing:false,empName:r.employeeName||'—',empId:r.employeeId||'—',empInitials:r.empInitials||this._initials(r.employeeName||'')}));
+            this.pendingTsAll=(sheets||[]).map(e=>({...e,rawDate:e.date,displayDate:this._fmtDate(e.date),displayStart:e.startTime?this._fmtTime(e.startTime):'—',displayEnd:e.endTime?this._fmtTime(e.endTime):'—',displayTime:(e.startTime&&e.endTime)?`${this._fmtTime(e.startTime)} – ${this._fmtTime(e.endTime)}`:'—',regularHrs:e.regularHours!=null?`${e.regularHours}h`:'—',overtimeHrs:e.overtimeHours!=null?`${e.overtimeHours}h`:'—',totalHrs:e.totalHours!=null?`${e.totalHours}h`:'—',projectName:e.projectName||'—',taskName:e.task||'—',billingStatus:e.billingStatus||'—',entryStatus:e.status||'—',approvalStatus:e.approvalStatus||'Submitted',billingBadge:`status-badge billing-${(e.billingStatus||'default').toLowerCase().replace(/[^a-z]/g,'_')}`,statusBadge:`status-badge status-${(e.status||'').toLowerCase()}`,approvalBadge:`status-badge status-submitted`,empName:e.employeeName||'—',empId:e.employeeId||'—',empInitials:e.empInitials||this._initials(e.employeeName||''),sheetId:e.timesheetId||'',isPending:true,isProcessing:false}));
+            this.pendingWfhAll=(wfhs||[]).map(r=>({...r,displayFrom:this._fmtDate(r.startDate),displayTo:this._fmtDate(r.endDate),displayReason:r.reason||'—',empName:r.employeeName||'—',empId:r.employeeId||'—',empInitials:r.empInitials||this._initials(r.employeeName||''),isPending:true,isProcessing:false}));
+            this.pendingWfhCount=this.pendingWfhAll.length;
+        } catch(e) {
+            this._toast('Error','Failed to load pending approvals: '+(e.body?.message||e.message),'error');
+        } finally { this.pendingViewLoading=false; }
+    }
 
-    handlePendingLeaveClick() {
-    this.mainView   = 'pending';
-    this.pendingView = 'leave';
-    this._loadPendingAll();
-}
-handlePendingTsClick() {
-    this.mainView   = 'pending';
-    this.pendingView = 'timesheet';
-    this._loadPendingAll();
-}
+    // ═════════════════════════════════════════════════
+    //  OPEN FULL APPROVAL PAGE
+    // ═════════════════════════════════════════════════
+    handleOpenApprovalPage(event) {
+        const ds = event.currentTarget.dataset;
+        const type = ds.type;
+        this.approvalPageType             = type;
+        this.approvalComments             = '';
+        this.approvalPageRejectReason     = '';
+        this.showApprovalPageRejectReason = false;
+        this.approvalPageProcessing       = false;
+        if (type === 'leave') {
+            const rec = this.pendingLeaveAll.find(r => r.id === ds.id);
+            this.approvalData = { id:ds.id, empName:ds.name, empId:ds.empid, empInitials:rec?.empInitials||this._initials(ds.name), leaveType:ds.leavetype||'—', from:ds.from, to:ds.to, days:ds.days, reason:ds.reason||'—' };
+            this.approvalMailSubject = `Re: Your Leave Request (${ds.leavetype}) – ${ds.from} to ${ds.to}`;
+            this.approvalMailBody    = `Dear ${ds.name},\n\nThis is regarding your ${ds.leavetype} leave request from ${ds.from} to ${ds.to}.\n\nRegards,\n${this.managerName}`;
+        } else if (type === 'timesheet') {
+            const rec = this.pendingTsAll.find(r => r.id === ds.id);
+            this.approvalData = { id:ds.id, empName:ds.name, empId:ds.empid, empInitials:rec?.empInitials||this._initials(ds.name), date:ds.date, project:ds.project||'—', task:ds.task||'—', time:ds.time||'—', totalHrs:ds.total||'—', billingStatus:ds.billing||'—' };
+            this.approvalMailSubject = `Re: Your Timesheet Entry – ${ds.date}`;
+            this.approvalMailBody    = `Dear ${ds.name},\n\nThis is regarding your timesheet entry dated ${ds.date} for project ${ds.project}.\n\nRegards,\n${this.managerName}`;
+        } else if (type === 'wfh') {
+            const rec = this.pendingWfhAll.find(r => r.id === ds.id);
+            this.approvalData = { id:ds.id, empName:ds.name, empId:ds.empid, empInitials:rec?.empInitials||this._initials(ds.name), from:ds.from, to:ds.to, reason:ds.reason||'—' };
+            this.approvalMailSubject = `Re: Your WFH Request – ${ds.from} to ${ds.to}`;
+            this.approvalMailBody    = `Dear ${ds.name},\n\nThis is regarding your WFH request from ${ds.from} to ${ds.to}.\n\nRegards,\n${this.managerName}`;
+        }
+        this._isApprovalPage = true;
+        // eslint-disable-next-line @lwc/lwc/no-async-operation
+        setTimeout(() => {
+            const el = this.template.querySelector('.approval-page-root');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 100);
+    }
 
-handlePendingWfhClick(){
-    this.mainView   = 'pending';
-      this.pendingView = 'wfh';
-      this._loadPendingAll();}
+    async handleApprovalPageApprove() {
+        this.approvalPageProcessing = true;
+        const id       = this.approvalData.id;
+        const comments = this.approvalComments?.trim() || '';
+        try { await this._doApprovalDecision(id, 'Approved', comments); }
+        catch(e) { this.approvalPageProcessing = false; this._toast('Error', e.body?.message || e.message, 'error'); return; }
+        this._toast('Done', `${this.approvalPageTypeLabel} approved successfully.`, 'success');
+        this.approvalPageProcessing = false;
+        this.mainView = 'pending';
+        this._isApprovalPage = false;
+        if (this.approvalMailBody?.trim() || comments) { this._sendMail(id, 'Approved').catch(e => console.warn('Mail skipped:', e)); }
+        this._loadPendingCounts();
+        this._loadPendingAll();
+    }
+    handleApprovalPageRejectOpen()   { this.showApprovalPageRejectReason = true; this.approvalPageRejectReason = ''; }
+    handleApprovalPageRejectCancel() { this.showApprovalPageRejectReason = false; }
+    handleApprovalPageRejectReasonChange(event) { this.approvalPageRejectReason = event.target.value; }
+    async handleApprovalPageRejectConfirm() {
+        if (!this.approvalPageRejectReason?.trim()) { this._toast('Required', 'Please enter a rejection reason.', 'warning'); return; }
+        this.approvalPageProcessing = true;
+        this.showApprovalPageRejectReason = false;
+        const id     = this.approvalData.id;
+        const reason = this.approvalPageRejectReason.trim();
+        try { await this._doApprovalDecision(id, 'Rejected', reason); }
+        catch(e) { this.approvalPageProcessing = false; this._toast('Error', e.body?.message || e.message, 'error'); return; }
+        this._toast('Done', `${this.approvalPageTypeLabel} rejected.`, 'success');
+        this.approvalPageProcessing = false;
+        this.mainView = 'pending';
+        this._isApprovalPage = false;
+        if (this.approvalMailBody?.trim() || reason) { this._sendMail(id, 'Rejected').catch(e => console.warn('Mail skipped:', e)); }
+        this._loadPendingCounts();
+        this._loadPendingAll();
+    }
+
+    connectedCallback() { this._componentMounted = true; }
+    renderedCallback() {
+        if (this._renderedOnce) return;
+        this._renderedOnce = true;
+        if (this.teamMembers?.length > 0 && !this.summaryRows?.length && !this.summaryLoading) {
+            // eslint-disable-next-line @lwc/lwc/no-async-operation
+            setTimeout(() => {
+                if (this.teamMembers?.length > 0) { this.noTeamMembers = false; this._loadSummary(); this._loadPendingCounts(); }
+            }, 200);
+        }
+    }
+
+    async _doApprovalDecision(id, status, comments) {
+        const type = this.approvalPageType;
+        if (type==='leave')     await updateLeaveStatus({leaveRequestId:id, newStatus:status, comments});
+        else if (type==='timesheet') await updateTimesheetStatus({timesheetEntryId:id, newStatus:status, comments});
+        else if (type==='wfh')  await updateWfhStatus({attendanceId:id, newStatus:status, comments});
+    }
+    async _sendMail(recordId, decision) {
+        try {
+            const decisionLine = decision === 'Approved' ? `✅ Your request has been APPROVED.` : `❌ Your request has been REJECTED.`;
+            const fullBody = `${decisionLine}\n\n${this.approvalMailBody?.trim() || ''}`.trim();
+            await sendApprovalEmail({ recordId, recordType:this.approvalPageType, decision, subject:this.approvalMailSubject?.trim(), body:fullBody, comments:this.approvalComments?.trim() || '' });
+        } catch(e) { console.warn('Email send skipped:', e.message || e); }
+    }
+    async _sendAutoNotification(recordId, recordType, decision, reason) {
+        try {
+            const decisionLine = decision === 'Approved' ? `✅ Your ${recordType} request has been APPROVED.` : `❌ Your ${recordType} request has been REJECTED.`;
+            const body = reason ? `${decisionLine}\n\nReason: ${reason}` : `${decisionLine}\n\nThis action was taken by your manager.`;
+            await sendApprovalEmail({ recordId, recordType, decision, subject:`Your ${recordType} request has been ${decision} – Action Required`, body, comments:reason||'' });
+        } catch (e) { console.warn('Auto notification email failed:', e.message || e); }
+    }
+
+    // ═════════════════════════════════════════════════
+    //  PENDING LIST — QUICK REJECT MODAL
+    // ═════════════════════════════════════════════════
+    handlePendingRejectClick(event) {
+        this.pendingRejectTargetId=event.currentTarget.dataset.id; this.pendingRejectIsTs=false; this.pendingRejectIsWfh=false;
+        this.pendingRejectReason=''; this.showRejectModalPending=true;
+        this._setPendingLvProcessing(this.pendingRejectTargetId,true);
+    }
+    handlePendingTsRejectClick(event) {
+        this.pendingRejectTargetId=event.currentTarget.dataset.id; this.pendingRejectIsTs=true; this.pendingRejectIsWfh=false;
+        this.pendingRejectReason=''; this.showRejectModalPending=true;
+        this._setPendingTsProcessing(this.pendingRejectTargetId,true);
+    }
+    handlePendingWfhRejectClick(event) {
+        this.pendingRejectTargetId=event.currentTarget.dataset.id; this.pendingRejectIsTs=false; this.pendingRejectIsWfh=true;
+        this.pendingRejectReason=''; this.showRejectModalPending=true;
+        this._setPendingWfhProcessing(this.pendingRejectTargetId,true);
+    }
+    handlePendingReasonChange(event) { this.pendingRejectReason=event.target.value; }
+    handlePendingModalClose() {
+        if (this.pendingRejectTargetId) {
+            if (this.pendingRejectIsWfh)     this._setPendingWfhProcessing(this.pendingRejectTargetId,false);
+            else if (this.pendingRejectIsTs) this._setPendingTsProcessing(this.pendingRejectTargetId,false);
+            else                             this._setPendingLvProcessing(this.pendingRejectTargetId,false);
+        }
+        this.showRejectModalPending=false; this.pendingRejectTargetId=null;
+        this.pendingRejectReason=''; this.pendingRejectIsTs=false; this.pendingRejectIsWfh=false;
+    }
+
+    async _doPendingLeave(id, status, reason) {
+        try {
+            await updateLeaveStatus({ leaveRequestId:id, newStatus:status, comments:reason||'' });
+            this._toast('Done',`Leave ${status.toLowerCase()} successfully.`,'success');
+            this.pendingLeaveAll=this.pendingLeaveAll.filter(r=>r.id!==id);
+            this.pendingLeaveCount=this.pendingLeaveAll.length;
+            await this._sendAutoNotification(id,'leave',status,reason);
+            this._loadPendingCounts();
+        } catch(e) { this._setPendingLvProcessing(id,false); this._toast('Error',e.body?.message||e.message,'error'); }
+    }
+    async _doPendingWfh(id, status, reason) {
+        try {
+            await updateWfhStatus({ attendanceId:id, newStatus:status, comments:reason||'' });
+            this._toast('Done',`WFH request ${status.toLowerCase()} successfully.`,'success');
+            this.pendingWfhAll=this.pendingWfhAll.filter(r=>r.id!==id);
+            this.pendingWfhCount=this.pendingWfhAll.length;
+            await this._sendAutoNotification(id,'wfh',status,reason);
+            this._loadPendingCounts();
+        } catch(e) { this._setPendingWfhProcessing(id,false); this._toast('Error',e.body?.message||e.message,'error'); }
+    }
+    async _doPendingTs(entryId, status, reason) {
+        try {
+            await updateTimesheetStatus({ timesheetEntryId:entryId, newStatus:status, comments:reason||'' });
+            this._toast('Done',`Timesheet entry ${status.toLowerCase()} successfully.`,'success');
+            this.pendingTsAll=this.pendingTsAll.filter(r=>r.id!==entryId);
+            this.pendingTsCount=this.pendingTsAll.length;
+            await this._sendAutoNotification(entryId,'timesheet',status,reason);
+            this._loadPendingCounts();
+        } catch(e) { this._setPendingTsProcessing(entryId,false); this._toast('Error',e.body?.message||e.message,'error'); }
+    }
+
     // ═════════════════════════════════════════════════
     //  PROJECTS
     // ═════════════════════════════════════════════════
-
-
-async _loadPendingAll() {
-    if (!this.teamMembers.length) return;
-    this.pendingViewLoading = true;
-    try {
-        const contactIds = this.teamMembers.map(e => e.Id);
-
-        // ── FIX: capture all 3 results correctly ──
-        let leaves = [], sheets = [], wfhs = [];
-        try { leaves = await getPendingLeaveAll({ contactIds }); } catch(e1) { console.error('leaves', e1); }
-        try { sheets = await getPendingTimesheetAll({ contactIds }); } catch(e2) { console.error('sheets', e2); }
-        try { wfhs   = await getPendingWfhAll({ contactIds }); }     catch(e3) { console.error('wfhs', e3); }
-
-        this.pendingLeaveAll = (leaves || []).map(r => ({
-            ...r,
-            displayFrom   : this._fmtDate(r.startDate),
-            displayTo     : this._fmtDate(r.endDate),
-            displayDays   : r.isHalfDay ? '0.5d' : `${r.totalDays}d`,
-            displayType   : r.leaveType || '—',
-            displayReason : r.reason    || '—',
-            isPending     : true,
-            isProcessing  : false,
-            empName       : r.employeeName || '—',
-            empId         : r.employeeId   || '—',
-        }));
-
-        this.pendingTsAll = (sheets || []).map(e => ({
-            ...e,
-            displayDate    : this._fmtDate(e.date),
-            displayStart   : e.startTime ? this._fmtTime(e.startTime) : '—',
-            displayEnd     : e.endTime   ? this._fmtTime(e.endTime)   : '—',
-            displayTime    : (e.startTime && e.endTime)
-                             ? `${this._fmtTime(e.startTime)} – ${this._fmtTime(e.endTime)}` : '—',
-            regularHrs     : e.regularHours  != null ? `${e.regularHours}h`  : '—',
-            overtimeHrs    : e.overtimeHours != null ? `${e.overtimeHours}h` : '—',
-            totalHrs       : e.totalHours    != null ? `${e.totalHours}h`    : '—',
-            projectName    : e.projectName   || '—',
-            taskName       : e.task          || '—',
-            billingStatus  : e.billingStatus || '—',
-            entryStatus    : e.status        || '—',
-            approvalStatus : e.approvalStatus || 'Submitted',
-            billingBadge   : `status-badge billing-${(e.billingStatus||'default').toLowerCase().replace(/[^a-z]/g,'_')}`,
-            statusBadge    : `status-badge status-${(e.status||'').toLowerCase()}`,
-            approvalBadge  : `status-badge status-submitted`,
-            empName        : e.employeeName  || '—',
-            empId          : e.employeeId    || '—',
-            sheetId        : e.timesheetId   || '',
-            isPending      : true,
-            isProcessing   : false,
-        }));
-
-       this.pendingWfhAll = (wfhs || []).map(r => ({
-    ...r,
-    displayFrom     : this._fmtDate(r.startDate),
-    displayTo       : this._fmtDate(r.endDate),
-    displayReason   : r.reason    || '—',
-    empName         : r.employeeName || '—',
-    empId           : r.employeeId   || '—',
-    isPending       : true,
-    isProcessing    : false,
-}));
-
-        this.pendingWfhCount = this.pendingWfhAll.length;
-
-    } catch(e) {
-        this._toast('Error', 'Failed to load pending approvals: ' + (e.body?.message || e.message), 'error');
-    } finally {
-        this.pendingViewLoading = false;
-    }
-}
-
-
-            // ── Pending Leave approve/reject ──
-async handlePendingApprove(event) {
-    const id = event.currentTarget.dataset.id;
-    this._setPendingLvProcessing(id, true);
-    await this._doPendingLeave(id, 'Approved', '');
-}
-handlePendingRejectClick(event) {
-    this.pendingRejectTargetId = event.currentTarget.dataset.id;
-    this.pendingRejectIsTs     = false;
-    this.pendingRejectReason   = '';
-    this.showRejectModalPending = true;
-    this._setPendingLvProcessing(this.pendingRejectTargetId, true);
-}
-async _doPendingLeave(id, status, reason) {
-    try {
-        await updateLeaveStatus({ leaveRequestId: id, newStatus: status, comments: reason || '' });
-        this._toast('Done', `Leave ${status.toLowerCase()} successfully.`, 'success');
-        // Remove from list immediately
-        this.pendingLeaveAll = this.pendingLeaveAll.filter(r => r.id !== id);
-        this.pendingLeaveCount = this.pendingLeaveAll.length;
-    } catch(e) {
-        this._setPendingLvProcessing(id, false);
-        this._toast('Error', e.body?.message || e.message, 'error');
-    }
-}
-_setPendingLvProcessing(id, val) {
-    this.pendingLeaveAll = this.pendingLeaveAll.map(r =>
-        r.id !== id ? r : { ...r, isPending: !val, isProcessing: val }
-    );
-}
-
-// ── Pending Timesheet approve/reject ──
-async handlePendingTsApprove(event) {
-    const entryId = event.currentTarget.dataset.id;
-    this._setPendingTsProcessing(entryId, true);
-    await this._doPendingTs(entryId, 'Approved', '');
-}
-// REPLACE handlePendingTsRejectClick:
-handlePendingTsRejectClick(event) {
-    this.pendingRejectTargetId = event.currentTarget.dataset.id;
-    this.pendingRejectIsTs     = true;
-    this.pendingRejectReason   = '';
-    this.showRejectModalPending = true;
-    this._setPendingTsProcessing(this.pendingRejectTargetId, true);
-}
-// REPLACE _doPendingTs — now passes entryId directly, no sheetId needed:
-async _doPendingTs(entryId, status, reason) {
-    try {
-        await updateTimesheetStatus({
-            timesheetEntryId : entryId,   // ← entry Id, not sheet Id
-            newStatus        : status,
-            comments         : reason || ''
-        });
-        this._toast('Done', `Timesheet entry ${status.toLowerCase()} successfully.`, 'success');
-        // Remove from list immediately
-        this.pendingTsAll   = this.pendingTsAll.filter(r => r.id !== entryId);
-        this.pendingTsCount = this.pendingTsAll.length;
-        // Also refresh the pill count
-        this._loadPendingCounts();
-    } catch(e) {
-        this._setPendingTsProcessing(entryId, false);
-        this._toast('Error', e.body?.message || e.message, 'error');
-    }
-}
-_setPendingTsProcessing(id, val) {
-    this.pendingTsAll = this.pendingTsAll.map(r =>
-        r.id !== id ? r : { ...r, isPending: !val, isProcessing: val }
-    );
-}
-
-
-    handlePendingWfhClick() {
-    this.mainView    = 'pending';
-    this.pendingView = 'wfh';
-    this._loadPendingAll();
-}
-
-async handlePendingWfhApprove(event) {
-    const id = event.currentTarget.dataset.id;
-    this._setPendingWfhProcessing(id, true);
-    await this._doPendingWfh(id, 'Approved', '');
-}
-
-handlePendingWfhRejectClick(event) {
-    this.pendingRejectTargetId = event.currentTarget.dataset.id;
-    this.pendingRejectIsTs     = false;
-    this.pendingRejectIsWfh    = true;
-    this.pendingRejectReason   = '';
-    this.showRejectModalPending = true;
-    this._setPendingWfhProcessing(this.pendingRejectTargetId, true);
-}
-
-async _doPendingWfh(id, status, reason) {
-    try {
-        await updateWfhStatus({ attendanceId: id, newStatus: status, comments: reason || '' });
-        this._toast('Done', `WFH request ${status.toLowerCase()} successfully.`, 'success');
-        this.pendingWfhAll   = this.pendingWfhAll.filter(r => r.id !== id);
-        this.pendingWfhCount = this.pendingWfhAll.length;
-        this._loadPendingCounts();
-    } catch(e) {
-        this._setPendingWfhProcessing(id, false);
-        this._toast('Error', e.body?.message || e.message, 'error');
-    }
-}
-
-_setPendingWfhProcessing(id, val) {
-    this.pendingWfhAll = this.pendingWfhAll.map(r =>
-        r.id !== id ? r : { ...r, isPending: !val, isProcessing: val }
-    );
-}
-
-
-
-// ── Pending modal handlers ──
-handlePendingReasonChange(event) { this.pendingRejectReason = event.target.value; }
-handlePendingModalClose() {
-    if (this.pendingRejectTargetId) {
-        if (this.pendingRejectIsWfh)    this._setPendingWfhProcessing(this.pendingRejectTargetId, false);
-        else if (this.pendingRejectIsTs) this._setPendingTsProcessing(this.pendingRejectTargetId, false);
-        else                             this._setPendingLvProcessing(this.pendingRejectTargetId, false);
-    }
- this.showRejectModalPending = false;
-    this.pendingRejectTargetId  = null;
-    this.pendingRejectReason    = '';
-    this.pendingRejectIsTs      = false;
-    this.pendingRejectIsWfh     = false;
-}
-// REPLACE handlePendingRejectConfirm — remove sheetId reference:
-async handlePendingRejectConfirm() {
-    if (!this.pendingRejectReason?.trim()) {
-        this._toast('Required', 'Please enter a rejection reason.', 'warning'); return;
-    }
-       this.showRejectModalPending = false;
-    const id     = this.pendingRejectTargetId;
-    const reason = this.pendingRejectReason.trim();
-    this.pendingRejectTargetId = null;
-    this.pendingRejectReason   = '';
-    if (this.pendingRejectIsWfh) {
-        this.pendingRejectIsWfh = false;
-        await this._doPendingWfh(id, 'Rejected', reason);
-    } else if (this.pendingRejectIsTs) {
-        await this._doPendingTs(id, 'Rejected', reason);
-    } else {
-        await this._doPendingLeave(id, 'Rejected', reason);
-    }
-}
-
-
     async _loadProjectData(contactId) {
         try {
             const [assignments,projects]=await Promise.all([getProjectAssignments({contactId}),getActiveProjects()]);
-            this.projectAssignments=assignments.map(pa=>({...pa,
-                projectName:pa.Project__r?.Name||'—',projectNo:pa.Project__r?.Project_No__c||'—',
-                projectType:pa.Project__r?.Project_Type__c||'—',projectStatus:pa.Project__r?.Status__c||'—',
-                projectStart:this._fmtDate(pa.Project__r?.Start_Date__c),projectEnd:this._fmtDate(pa.Project__r?.End_Date__c)}));
+            this.projectAssignments=assignments.map(pa=>({...pa,projectName:pa.Project__r?.Name||'—',projectNo:pa.Project__r?.Project_No__c||'—',projectType:pa.Project__r?.Project_Type__c||'—',projectStatus:pa.Project__r?.Status__c||'—',projectStart:this._fmtDate(pa.Project__r?.Start_Date__c),projectEnd:this._fmtDate(pa.Project__r?.End_Date__c)}));
             this.activeProjects=projects;
             await this._loadPicklists();
         } catch(e) { this._toast('Error','Failed to load project data: '+(e.body?.message||e.message),'error'); }
     }
     handleAssignProjectClick() {
-        this.editingAssignmentId=null;
-        this.projModalTitle='Assign Project to '+this.selectedEmp.Name;
-        this.projModalSaveLabel='Assign';
-        this.projFormProjectId=this.projFormRole=this.projFormStatus='';
+        this.editingAssignmentId=null; this.projModalTitle='Assign Project to '+this.selectedEmp.Name;
+        this.projModalSaveLabel='Assign'; this.projFormProjectId=this.projFormRole=this.projFormStatus='';
         if (!this.activeProjects.length) getActiveProjects().then(r=>{this.activeProjects=r;}).catch(()=>{});
-        this._loadPicklists();
-        this.showProjModal=true;
+        this._loadPicklists(); this.showProjModal=true;
     }
     handleEditAssignment(event) {
-        this.editingAssignmentId=event.currentTarget.dataset.id;
-        this.projModalTitle='Edit Assignment'; this.projModalSaveLabel='Save Changes';
-        this.projFormProjectId=event.currentTarget.dataset.proj;
-        this.projFormRole=event.currentTarget.dataset.role;
-        this.projFormStatus=event.currentTarget.dataset.status;
+        this.editingAssignmentId=event.currentTarget.dataset.id; this.projModalTitle='Edit Assignment'; this.projModalSaveLabel='Save Changes';
+        this.projFormProjectId=event.currentTarget.dataset.proj; this.projFormRole=event.currentTarget.dataset.role; this.projFormStatus=event.currentTarget.dataset.status;
         if (!this.activeProjects.length) getActiveProjects().then(r=>{this.activeProjects=r;}).catch(()=>{});
-        this._loadPicklists();
-        this.showProjModal=true;
+        this._loadPicklists(); this.showProjModal=true;
     }
     handleProjFormChange(event) { this[event.currentTarget.dataset.field]=event.target.value; }
-    handleProjModalClose() { this.showProjModal=false; }
+    handleProjModalClose()      { this.showProjModal=false; }
     async handleProjModalSave() {
         if (!this.projFormProjectId) { this._toast('Required','Please select a project.','warning'); return; }
         if (!this.projFormRole)      { this._toast('Required','Please select a role.','warning'); return; }
@@ -987,23 +1932,109 @@ async handlePendingRejectConfirm() {
         catch(e) { this._toast('Error',e.body?.message,'error'); }
     }
 
+    handleApprovalFieldChange(event) { const field=event.currentTarget.dataset.field; this[field]=event.target.value; }
+    handleWeeklyBulkReject(event) {
+        const empKey=event.currentTarget.dataset.empkey;
+        const toReject=this._getEmpWeekEntries(empKey).filter(e=>e.isPending);
+        if (!toReject.length) return;
+        this._weeklyBulkRejectIds=toReject.map(e=>e.id); this._weeklyBulkRejectEmpKey=empKey;
+        this.pendingRejectTargetId='__bulk_weekly__'; this.pendingRejectIsTs=false; this.pendingRejectIsWfh=false;
+        this.pendingRejectReason=''; this.showRejectModalPending=true;
+    }
+
+    /* ── Pagination state (add to your @track / state section) ── */
+drillCurrentPage = 1;
+drillPageSize = 10;
+
+/* ── Computed getter: sliced records for current page ── */
+get pagedDrillAttRecords() {
+    return this._paginate(this.drillAttRecords);
+}
+get pagedDrillTsRecords() {
+    return this._paginate(this.drillTsRecords);
+}
+get pagedDrillLeaveRecords() {
+    return this._paginate(this.drillLeaveRecords);
+}
+
+/* ── Helper: slice any array to current page ── */
+_paginate(arr) {
+    if (!arr || !arr.length) return [];
+    const start = (this.drillCurrentPage - 1) * this.drillPageSize;
+    return arr.slice(start, start + this.drillPageSize);
+}
+
+/* ── Total pages for active tab ── */
+get drillTotalPages() {
+    const total = this.isDrillAtt ? (this.drillAttRecords || []).length
+                : this.isDrillTs  ? (this.drillTsRecords  || []).length
+                : (this.drillLeaveRecords || []).length;
+    return Math.ceil(total / this.drillPageSize) || 1;
+}
+
+/* ── Page number buttons array ── */
+get drillPageNumbers() {
+    const pages = [];
+    const total = this.drillTotalPages;
+    const cur   = this.drillCurrentPage;
+    const delta = 2;
+    for (let i = 1; i <= total; i++) {
+        if (i === 1 || i === total ||
+            (i >= cur - delta && i <= cur + delta)) {
+            pages.push({ num: i, isActive: i === cur,
+                cls: 'drill-page-btn' + (i === cur ? ' drill-page-btn--active' : '') });
+        } else if (pages[pages.length-1]?.num !== '...') {
+            pages.push({ num: '...', isActive: false,
+                cls: 'drill-page-btn', disabled: true });
+        }
+    }
+    return pages;
+}
+get drillHasMultiplePages() { return this.drillTotalPages > 1; }
+get drillPageStart() { return (this.drillCurrentPage - 1) * this.drillPageSize + 1; }
+get drillPageEnd() {
+    const total = this.isDrillAtt ? (this.drillAttRecords || []).length
+                : this.isDrillTs  ? (this.drillTsRecords  || []).length
+                : (this.drillLeaveRecords || []).length;
+    return Math.min(this.drillCurrentPage * this.drillPageSize, total);
+}
+get drillTotalRecords() {
+    return this.isDrillAtt ? (this.drillAttRecords || []).length
+         : this.isDrillTs  ? (this.drillTsRecords  || []).length
+         : (this.drillLeaveRecords || []).length;
+}
+get drillIsFirstPage() { return this.drillCurrentPage === 1; }
+get drillIsLastPage()  { return this.drillCurrentPage >= this.drillTotalPages; }
+
+/* ── Handlers ── */
+handleDrillPageChange(event) {
+    const pg = event.currentTarget.dataset.page;
+    if (pg === '...') return;
+    this.drillCurrentPage = Number(pg);
+}
+handleDrillPrev() {
+    if (this.drillCurrentPage > 1) this.drillCurrentPage--;
+}
+handleDrillNext() {
+    if (this.drillCurrentPage < this.drillTotalPages) this.drillCurrentPage++;
+}
+handleDrillPageSizeChange(event) {
+    this.drillPageSize = Number(event.target.value);
+    this.drillCurrentPage = 1;
+}
+
+/* ── Reset page when switching tabs or employees ── */
+/* Add this.drillCurrentPage = 1; inside: */
+/*   handleDrillTabChange()               */
+/*   handleSummaryRowClick()              */
+
     // ═════════════════════════════════════════════════
     //  LEAVE HELPERS
     // ═════════════════════════════════════════════════
     _mapLeaveRecords(lv) {
         return lv.map(r=>{
             const status=(r.Status__c||'').toLowerCase();
-            return {...r,
-                displayFrom:this._fmtDate(r.Start_Date__c),displayTo:this._fmtDate(r.End_Date__c),
-                displayApplied:r.Applied_Date__c?this._fmtDate(r.Applied_Date__c):'—',
-                displayDays:r.Total_Days__c!=null?`${r.Total_Days__c}d`:'—',
-                displayLeaveType:r.Leave_Type_Name__c||r.Leave_Type__r?.Name||'—',
-                displayReason:r.Reason__c||'—',displayComments:r.Manager_Comments__c||'—',
-                displayRejReason:r.Rejection_Reason__c||'—',
-                isPending:status==='pending',isProcessing:false,
-                isApproved:status==='approved',isRejected:status==='rejected',
-                statusBadge:`status-badge status-${status}`,
-                cardClass:`leave-card leave-card--${status||'pending'}`};
+            return {...r,displayFrom:this._fmtDate(r.Start_Date__c),displayTo:this._fmtDate(r.End_Date__c),displayApplied:r.Applied_Date__c?this._fmtDate(r.Applied_Date__c):'—',displayDays:r.Total_Days__c!=null?`${r.Total_Days__c}d`:'—',displayLeaveType:r.Leave_Type_Name__c||r.Leave_Type__r?.Name||'—',displayReason:r.Reason__c||'—',displayComments:r.Manager_Comments__c||'—',displayRejReason:r.Rejection_Reason__c||'—',isPending:status==='pending',isProcessing:false,isApproved:status==='approved',isRejected:status==='rejected',statusBadge:`status-badge status-${status}`,cardClass:`leave-card leave-card--${status||'pending'}`};
         });
     }
 

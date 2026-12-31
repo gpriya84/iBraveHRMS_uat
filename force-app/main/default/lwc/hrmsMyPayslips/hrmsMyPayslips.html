@@ -1,0 +1,467 @@
+<template>
+    <div class="payslip-container">
+        <!-- Spinner -->
+        <template if:true={isLoading}>
+            <lightning-spinner alt-text="Loading..." size="medium"></lightning-spinner>
+        </template>
+
+        <!-- Security Lock Gate (Blocks Portal View & Download until unlocked) -->
+        <template if:false={isUnlocked}>
+            <div class="lock-card slds-p-around_large slds-m-vertical_medium">
+                <div class="lock-icon-wrap">
+                    <lightning-icon icon-name="utility:lock" size="medium" variant="inverse"></lightning-icon>
+                </div>
+                <h2 class="lock-title">Payslip View &amp; Download Protected</h2>
+                <p class="lock-subtitle">
+                    For your privacy, enter your personal security password to view salary details or download your PDF payslips.
+                </p>
+
+                <div class="lock-hint-box slds-m-vertical_medium">
+                    <strong>Password Format:</strong> First <strong>4 letters</strong> of your Name in <strong>UPPERCASE</strong> + <strong>Birth Year</strong>
+                    <div class="slds-m-top_xx-small slds-text-color_weak">
+                        Example: For <em>Akshaya Pandian</em> born in <em>1998</em>, enter <code>AKSH1998</code>
+                    </div>
+                </div>
+
+                <div class="lock-input-row">
+                    <div class="lock-input-wrap">
+                        <lightning-input
+                            type={passwordInputType}
+                            label="Enter Payslip Password"
+                            variant="label-hidden"
+                            placeholder="e.g. AKSH1998"
+                            value={passwordInput}
+                            onchange={handlePasswordChange}
+                            onkeydown={handlePasswordKeyDown}>
+                        </lightning-input>
+                    </div>
+                    <lightning-button-icon
+                        icon-name={passwordToggleIcon}
+                        variant="border-filled"
+                        alternative-text="Show or hide password"
+                        title="Show / Hide Password"
+                        onclick={handleTogglePasswordVisibility}
+                        class="slds-m-left_x-small">
+                    </lightning-button-icon>
+                    <lightning-button
+                        label="Unlock Payslips"
+                        icon-name="utility:unlock"
+                        variant="brand"
+                        onclick={handleUnlockPayslips}
+                        disabled={isLoading}
+                        class="slds-m-left_x-small">
+                    </lightning-button>
+                </div>
+
+                <template if:true={unlockError}>
+                    <div class="lock-error-banner slds-m-top_small">
+                        <lightning-icon icon-name="utility:error" size="xx-small" variant="error" class="slds-m-right_x-small"></lightning-icon>
+                        <span>{unlockError}</span>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        <template if:true={isUnlocked}>
+            <!-- Security Status Banner -->
+            <div class="security-strip slds-grid slds-grid_vertical-align-center slds-grid_align-spread slds-wrap slds-m-bottom_small">
+                <div class="slds-grid slds-grid_vertical-align-center">
+                    <span class="security-badge">
+                        <lightning-icon icon-name="utility:lock" size="xx-small" class="slds-m-right_xx-small"></lightning-icon>
+                        Unlocked Session
+                    </span>
+                    <span class="slds-text-body_small slds-text-color_weak slds-m-left_small">
+                        Downloaded PDFs are password-encrypted using the same rule (First 4 letters CAPS + Birth Year).
+                    </span>
+                </div>
+                <lightning-button
+                    label="Lock Payslips"
+                    icon-name="utility:lock"
+                    variant="neutral"
+                    size="small"
+                    onclick={handleLockPayslips}
+                    class="slds-m-top_xx-small slds-medium-m-top_none">
+                </lightning-button>
+            </div>
+
+        <template if:true={hasPayslips}>
+            <!-- Top Filter Bar: Year Selector & Month Interactive Pills -->
+            <div class="filter-card slds-m-bottom_medium">
+                <div class="slds-grid slds-wrap slds-grid_vertical-align-center slds-gutters_small">
+                    <!-- Year Combobox -->
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12 slds-m-bottom_x-small slds-medium-m-bottom_none">
+                        <lightning-combobox
+                            name="yearSelect"
+                            label="Calendar Year"
+                            variant="label-inline"
+                            value={selectedYear}
+                            options={yearOptions}
+                            onchange={handleYearChange}
+                            class="year-combobox"
+                        ></lightning-combobox>
+                    </div>
+
+                    <!-- Month Quick Pills Bar -->
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_9-of-12">
+                        <div class="month-pills-bar">
+                            <template for:each={monthPills} for:item="m">
+                                <button 
+                                    key={m.key} 
+                                    class={m.btnClass} 
+                                    data-value={m.value} 
+                                    onclick={handleMonthSelect}
+                                    title={m.fullName}>
+                                    {m.label}
+                                    <template if:true={m.hasPayslip}>
+                                        <span class="has-dot"></span>
+                                    </template>
+                                </button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Focused Payslip Hero Banner -->
+            <template if:true={displayPayslip}>
+                <div class="latest-card slds-m-bottom_large">
+                    <div class="latest-card-header slds-grid slds-grid_vertical-align-center slds-wrap">
+                        <div class="slds-col slds-size_1-of-1 slds-medium-size_8-of-12">
+                            <span class="badge-latest">{displayPayslipBadgeLabel}</span>
+                            <h2 class="latest-period">{displayPayslip.periodLabel}</h2>
+                            <p class="latest-subtitle">
+                                Official monthly remuneration processed by Quadrobay Payroll
+                                <span class="subtitle-separator">•</span>
+                                <a href="javascript:void(0);" onclick={handleToggleHistory} class="history-toggle-link">
+                                    <lightning-icon icon-name={toggleHistoryIcon} size="xx-small" class="slds-m-right_xxx-small"></lightning-icon>
+                                    {toggleHistoryButtonLabel}
+                                </a>
+                            </p>
+                        </div>
+                        <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-text-align_right slds-m-top_small slds-medium-m-top_none">
+                            <lightning-button 
+                                label="View Details" 
+                                icon-name="utility:preview" 
+                                variant="brand-outline" 
+                                data-id={displayPayslip.Id} 
+                                onclick={handleViewPayslip}
+                                class="slds-m-right_x-small">
+                            </lightning-button>
+                            <lightning-button 
+                                label="Download PDF" 
+                                icon-name="utility:download" 
+                                variant="brand" 
+                                data-id={displayPayslip.Id} 
+                                onclick={handleDownload}>
+                            </lightning-button>
+                        </div>
+                    </div>
+
+                    <div class="slds-grid slds-wrap slds-gutters slds-m-top_medium metrics-row">
+                        <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 metric-box primary-metric">
+                            <span class="metric-label">Net In-Hand Salary</span>
+                            <div class="metric-value-large">₹{displayPayslip.netFormatted}</div>
+                            <span class="metric-tag success-tag">✓ Direct Bank Deposit</span>
+                            <template if:true={displayPayslip.hasHeldSalaryRelease}>
+                                <span class="metric-subtext" style="color:#16a34a;font-weight:600;">Includes +₹{displayPayslip.heldReleaseFormatted} Held Release</span>
+                            </template>
+                        </div>
+                        <div class="slds-col slds-size_1-of-2 slds-medium-size_4-of-12 metric-box">
+                            <span class="metric-label">Actual Gross Earnings [A]</span>
+                            <div class="metric-value">₹{displayPayslip.grossFormatted}</div>
+                            <span class="metric-subtext">{displayPayslip.workedDays} of {displayPayslip.totalDays} Days Worked</span>
+                        </div>
+                        <div class="slds-col slds-size_1-of-2 slds-medium-size_4-of-12 metric-box">
+                            <span class="metric-label">Total Deductions [B]</span>
+                            <div class="metric-value text-deductions">₹{displayPayslip.dedFormatted}</div>
+                            <span class="metric-subtext">Statutory PF, PT & Deductions</span>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+            <!-- When a selected month has no processed payslip -->
+            <template if:false={displayPayslip}>
+                <div class="empty-period-card slds-m-bottom_large slds-p-around_large slds-text-align_center">
+                    <lightning-icon icon-name="utility:info_alt" size="medium" variant="warning" class="slds-m-bottom_x-small"></lightning-icon>
+                    <h3 class="slds-text-heading_small font-bold">No Payslip for {selectedMonth} {selectedYear}</h3>
+                    <p class="slds-text-color_weak slds-m-top_xx-small">Remuneration has not been processed for this period yet.</p>
+                </div>
+            </template>
+
+            <!-- Filtered Year Payslips History Table -->
+            <div class={historyCardClass}>
+                <div class="history-header slds-grid slds-grid_vertical-align-center slds-p-around_medium" onclick={handleToggleHistory} title="Click to view or hide payslip history">
+                    <div class="slds-col slds-grid slds-grid_vertical-align-center">
+                        <lightning-icon icon-name={toggleHistoryIcon} size="x-small" class="slds-m-right_small text-muted"></lightning-icon>
+                        <h3 class="history-title">
+                            <lightning-icon icon-name="standard:service_report" size="small" class="slds-m-right_x-small"></lightning-icon>
+                            Payslip Archive &amp; History — Year {selectedYear}
+                        </h3>
+                    </div>
+                    <div class="slds-col slds-no-flex slds-grid slds-grid_vertical-align-center" onclick={stopProp}>
+                        <span class="record-counter slds-m-right_small">{yearPayslipsCount} Payslip(s) in {selectedYear}</span>
+                        <lightning-button 
+                            label={toggleHistoryButtonLabel} 
+                            icon-name={toggleHistoryIcon} 
+                            variant={toggleHistoryVariant}
+                            onclick={handleToggleHistoryButton}
+                            size="small">
+                        </lightning-button>
+                    </div>
+                </div>
+
+                <template if:true={showHistoryTable}>
+                    <div class="slds-table_responsive history-table-wrapper">
+                        <table class="slds-table slds-table_cell-buffer slds-table_bordered custom-history-table">
+                            <thead>
+                                <tr class="slds-line-height_reset table-head-row">
+                                    <th scope="col">Pay Period</th>
+                                    <th scope="col" class="slds-text-align_right">Gross Earnings (₹)</th>
+                                    <th scope="col" class="slds-text-align_right">Deductions (₹)</th>
+                                    <th scope="col" class="slds-text-align_right">Net Take-Home (₹)</th>
+                                    <th scope="col" class="slds-text-align_center">Status</th>
+                                    <th scope="col" class="slds-text-align_center">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={filteredYearPayslips} for:item="ps">
+                                    <tr key={ps.Id} class={ps.rowClass} data-id={ps.Id} onclick={handleRowClick}>
+                                        <td>
+                                            <div class="period-cell">
+                                                <strong>{ps.periodLabel}</strong>
+                                                <template if:true={ps.isLatest}>
+                                                    <span class="badge-tag-latest">Current</span>
+                                                </template>
+                                                <template if:true={ps.isSelectedInHero}>
+                                                    <span class="badge-tag-selected">Viewing</span>
+                                                </template>
+                                            </div>
+                                        </td>
+                                        <td class="slds-text-align_right font-mono">₹{ps.grossFormatted}</td>
+                                        <td class="slds-text-align_right font-mono text-deductions">-₹{ps.dedFormatted}</td>
+                                        <td class="slds-text-align_right font-mono font-bold text-net">₹{ps.netFormatted}</td>
+                                        <td class="slds-text-align_center">
+                                            <span class="badge-processed">Processed</span>
+                                        </td>
+                                        <td class="slds-text-align_center action-cell" onclick={stopProp}>
+                                            <lightning-button-icon 
+                                                icon-name="utility:preview" 
+                                                variant="bare" 
+                                                size="medium" 
+                                                alternative-text="View Details" 
+                                                title="View Details" 
+                                                data-id={ps.Id} 
+                                                onclick={handleViewPayslip}
+                                                class="action-btn">
+                                            </lightning-button-icon>
+                                            <lightning-button-icon 
+                                                icon-name="utility:download" 
+                                                variant="bare" 
+                                                size="medium" 
+                                                alternative-text="Download PDF" 
+                                                title="Download PDF" 
+                                                data-id={ps.Id} 
+                                                onclick={handleDownload}
+                                                class="action-btn slds-m-left_x-small">
+                                            </lightning-button-icon>
+                                        </td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                </template>
+            </div>
+        </template>
+
+        <!-- Empty State -->
+        <template if:false={hasPayslips}>
+            <div class="empty-state-box slds-align_absolute-center slds-p-around_xx-large">
+                <lightning-icon icon-name="standard:payroll" size="large" class="slds-m-bottom_medium"></lightning-icon>
+                <h3 class="slds-text-heading_medium slds-m-bottom_xx-small">No Payslips Found</h3>
+                <p class="slds-text-color_weak">Monthly payslips will appear here once processed by Quadrobay HR.</p>
+            </div>
+        </template>
+        </template>
+
+        <!-- Detailed Payslip In-App View Modal -->
+        <template if:true={showModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_medium">
+                <div class="slds-modal__container">
+                    <!-- Modal Header -->
+                    <header class="slds-modal__header modal-brand-header">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseModal}>
+                            <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium modal-title">
+                            QUADROBAY TECHNOLOGIES - SALARY SLIP
+                        </h2>
+                        <p class="slds-text-body_small modal-sub-title">Pay Period: <strong>{selectedPayslip.periodLabel}</strong></p>
+                    </header>
+
+                    <!-- Modal Body -->
+                    <div class="slds-modal__content slds-p-around_large modal-body-content">
+                        <!-- Employee Info Strip -->
+                        <div class="emp-summary-strip slds-m-bottom_medium">
+                            <div class="slds-grid slds-wrap slds-gutters">
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                                    <span class="info-label">Employee Name</span>
+                                    <span class="info-val">{selectedPayslip.empName}</span>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                                    <span class="info-label">Employee ID</span>
+                                    <span class="info-val">{selectedPayslip.empId}</span>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                                    <span class="info-label">Designation</span>
+                                    <span class="info-val">{selectedPayslip.designation}</span>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12 slds-m-bottom_x-small">
+                                    <span class="info-label">Department</span>
+                                    <span class="info-val">{selectedPayslip.department}</span>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                    <span class="info-label">PAN</span>
+                                    <span class="info-val">{selectedPayslip.pan}</span>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                    <span class="info-label">UAN / PF No</span>
+                                    <span class="info-val">{selectedPayslip.uan}</span>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                    <span class="info-label">Location</span>
+                                    <span class="info-val">{selectedPayslip.location}</span>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-medium-size_3-of-12">
+                                    <span class="info-label">Worked / Month Days</span>
+                                    <span class="info-val">{selectedPayslip.workedDays} / {selectedPayslip.totalDays} (LOP: {selectedPayslip.lopDays})</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Earnings & Deductions Dual Grid -->
+                        <div class="slds-grid slds-wrap slds-gutters">
+                            <!-- Earnings Column [A] -->
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12 slds-m-bottom_medium">
+                                <div class="table-box earnings-box">
+                                    <h4 class="box-title earnings-title">EARNINGS [A]</h4>
+                                    <table class="itemized-table">
+                                        <tbody>
+                                            <tr><td>Basic Pay</td><td class="text-right font-mono">₹{selectedPayslip.basicFormatted}</td></tr>
+                                            <tr><td>House Rent Allowance (HRA)</td><td class="text-right font-mono">₹{selectedPayslip.hraFormatted}</td></tr>
+                                            <tr><td>Conveyance Allowance</td><td class="text-right font-mono">₹{selectedPayslip.convFormatted}</td></tr>
+                                            <tr><td>Bucket / Special Allowance</td><td class="text-right font-mono">₹{selectedPayslip.bucketFormatted}</td></tr>
+                                            <template if:true={selectedPayslip.hasHolidayPay}>
+                                                <tr><td>Holiday Pay / Comp-Off</td><td class="text-right font-mono">₹{selectedPayslip.holidayPayFormatted}</td></tr>
+                                            </template>
+                                            <template if:true={selectedPayslip.hasArrears}>
+                                                <tr><td>Salary Arrears</td><td class="text-right font-mono">₹{selectedPayslip.arrearsFormatted}</td></tr>
+                                            </template>
+                                            <template if:true={selectedPayslip.hasAdhocBonus}>
+                                                <tr><td>Bonus / Incentive</td><td class="text-right font-mono">₹{selectedPayslip.adhocBonusFormatted}</td></tr>
+                                            </template>
+                                            <tr class="total-row earnings-total-row">
+                                                <td><strong>Total Gross Earnings (A)</strong></td>
+                                                <td class="text-right font-mono font-bold">₹{selectedPayslip.grossFormatted}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Deductions Column [B] -->
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_6-of-12 slds-m-bottom_medium">
+                                <div class="table-box deductions-box">
+                                    <h4 class="box-title deductions-title">DEDUCTIONS [B]</h4>
+                                    <table class="itemized-table">
+                                        <tbody>
+                                            <tr><td>Employee Provident Fund (EPF 12%)</td><td class="text-right font-mono">₹{selectedPayslip.epfFormatted}</td></tr>
+                                            <tr><td>Professional Tax (PT)</td><td class="text-right font-mono">₹{selectedPayslip.ptFormatted}</td></tr>
+                                            <tr><td>Tax Deducted at Source (TDS)</td><td class="text-right font-mono">₹{selectedPayslip.tdsFormatted}</td></tr>
+                                            <template if:true={selectedPayslip.hasLoan}>
+                                                <tr><td><strong>Loan EMI / Advance Repayment</strong></td><td class="text-right font-mono font-bold text-deductions">₹{selectedPayslip.loanFormatted}</td></tr>
+                                            </template>
+                                            <template if:true={selectedPayslip.hasHoldSalary}>
+                                                <tr>
+                                                    <td>
+                                                        <strong>Salary Withheld (Hold)</strong>
+                                                        <template if:true={selectedPayslip.holdReason}>
+                                                            <div class="slds-text-body_small slds-text-color_weak" style="font-size:11px;">{selectedPayslip.holdReason}</div>
+                                                        </template>
+                                                    </td>
+                                                    <td class="text-right font-mono font-bold text-deductions">₹{selectedPayslip.holdFormatted}</td>
+                                                </tr>
+                                            </template>
+                                            <tr class="total-row deductions-total-row">
+                                                <td><strong>Total Deductions (B)</strong></td>
+                                                <td class="text-right font-mono font-bold text-deductions">₹{selectedPayslip.dedFormatted}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Prior Period Held Salary Release Credit (if any) -->
+                        <template if:true={selectedPayslip.hasHeldSalaryRelease}>
+                            <div class="slds-box slds-theme_success slds-m-bottom_small slds-p-around_small" style="border-radius: 8px;">
+                                <div class="slds-grid slds-grid_vertical-align-center slds-grid_align-spread">
+                                    <div>
+                                        <strong>Held Salary Release (Prior Period Settlement Credit)</strong>
+                                        <div class="slds-text-body_small">Credited directly to Net Take-Home Pay (non-taxable net adjustment)</div>
+                                    </div>
+                                    <div class="font-mono font-bold" style="font-size: 1.05rem;">+₹{selectedPayslip.heldReleaseFormatted}</div>
+                                </div>
+                            </div>
+                        </template>
+
+                        <!-- Expense Reimbursement Credit (if any) -->
+                        <template if:true={selectedPayslip.hasReimbursement}>
+                            <div class="slds-box slds-theme_info slds-m-bottom_small slds-p-around_small" style="border-radius: 8px;">
+                                <div class="slds-grid slds-grid_vertical-align-center slds-grid_align-spread">
+                                    <div>
+                                        <strong>Expense Reimbursement (Non-Taxable)</strong>
+                                        <template if:true={selectedPayslip.adhocRemarks}>
+                                            <div class="slds-text-body_small">{selectedPayslip.adhocRemarks}</div>
+                                        </template>
+                                    </div>
+                                    <div class="font-mono font-bold" style="font-size: 1.05rem;">+₹{selectedPayslip.reimbFormatted}</div>
+                                </div>
+                            </div>
+                        </template>
+
+                        <!-- Partial Hold Settlement Note (if settled) -->
+                        <template if:true={selectedPayslip.isPartialHoldSettled}>
+                            <div class="slds-box slds-theme_shade slds-m-bottom_small slds-p-around_small" style="border-radius: 8px;">
+                                <p class="slds-text-body_small">
+                                    <strong>Hold Settlement Status ({selectedPayslip.settlementStatus}):</strong>
+                                    Released ₹{selectedPayslip.releasedAmtFormatted} | Retained ₹{selectedPayslip.retainedAmtFormatted}
+                                    <template if:true={selectedPayslip.settlementRemarks}> — {selectedPayslip.settlementRemarks}</template>
+                                </p>
+                            </div>
+                        </template>
+
+                        <!-- Net Pay Banner -->
+                        <div class="net-pay-banner slds-grid slds-grid_vertical-align-center slds-p-around_medium slds-m-top_small">
+                            <div class="slds-col">
+                                <span class="net-pay-label">NET TAKE-HOME PAY (A - B)</span>
+                                <div class="net-pay-val">₹{selectedPayslip.netFormatted}</div>
+                            </div>
+                            <div class="slds-col slds-no-flex">
+                                <span class="badge-status-paid">Disbursed via Bank Transfer</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Modal Footer -->
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Close" variant="neutral" onclick={handleCloseModal} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Download Official PDF" icon-name="utility:download" variant="brand" onclick={handleDownloadFromModal}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+    </div>
+</template>

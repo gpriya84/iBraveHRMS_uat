@@ -30,6 +30,21 @@
                 <default>false</default>
                 <label>Rejected</label>
             </value>
+            <value>
+                <fullName>WH Entry - Requested</fullName>
+                <default>false</default>
+                <label>WH Entry - Requested</label>
+            </value>
+            <value>
+                <fullName>WH Entry - Approved</fullName>
+                <default>false</default>
+                <label>WH Entry - Approved</label>
+            </value>
+            <value>
+                <fullName>WH Entry - Rejected</fullName>
+                <default>false</default>
+                <label>WH Entry - Rejected</label>
+            </value>
         </valueSetDefinition>
     </valueSet>
 </CustomField>

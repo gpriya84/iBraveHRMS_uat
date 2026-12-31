@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Is_Encashed_Paid__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Indicates whether this holiday/weekend comp-off has been processed and paid in payroll.</description>
+    <externalId>false</externalId>
+    <label>Is Encashed / Paid</label>
+    <trackHistory>false</trackHistory>
+    <trackTrending>false</trackTrending>
+    <type>Checkbox</type>
+</CustomField>

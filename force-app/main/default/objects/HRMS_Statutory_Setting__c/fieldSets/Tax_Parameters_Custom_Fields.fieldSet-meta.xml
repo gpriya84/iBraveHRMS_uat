@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<FieldSet xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Tax_Parameters_Custom_Fields</fullName>
+    <description>Dynamic Tax Parameters in Statutory Configuration Hub</description>
+    <displayedFields>
+        <field>Max_80EEB_EV_Loan__c</field>
+        <isFieldManaged>false</isFieldManaged>
+        <isRequired>false</isRequired>
+    </displayedFields>
+    <label>Tax Parameters Custom Fields</label>
+</FieldSet>

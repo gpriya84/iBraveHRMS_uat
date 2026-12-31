@@ -1,0 +1,372 @@
+<template>
+    <div class="slds-p-around_small loan-admin-container">
+        <!-- Header Bar -->
+        <div class="slds-grid slds-grid_vertical-align-center slds-m-bottom_medium slds-p-around_small loan-header-box">
+            <div class="slds-col">
+                <h2 class="slds-text-heading_medium slds-font-weight_bold">
+                    <lightning-icon icon-name="standard:currency" size="small" class="slds-m-right_x-small"></lightning-icon>
+                    Employee Loans &amp; Salary Advances Hub
+                </h2>
+                <p class="slds-text-body_small slds-text-color_weak">
+                    Track disbursed loans, monthly EMI recoveries, remaining balances, one-time overrides, and direct settlements in one view.
+                    (Policy: Max 1 Active loan per employee, up to 2&times; Monthly Gross Salary.)
+                </p>
+            </div>
+            <div class="slds-col slds-no-flex slds-grid slds-gutters_x-small">
+                <div class="slds-col">
+                    <lightning-button-icon icon-name="utility:refresh" alternative-text="Refresh" onclick={loadWorkspace}></lightning-button-icon>
+                </div>
+                <div class="slds-col">
+                    <lightning-button label="Issue New Loan" icon-name="utility:add" variant="brand" onclick={handleOpenNewLoanModal}></lightning-button>
+                </div>
+            </div>
+        </div>
+
+        <template if:true={isLoading}>
+            <div class="slds-p-around_large slds-text-align_center">
+                <lightning-spinner alternative-text="Loading Loans..." size="medium"></lightning-spinner>
+            </div>
+        </template>
+
+        <template if:false={isLoading}>
+            <!-- KPI Summary Row -->
+            <div class="slds-grid slds-wrap slds-gutters_small slds-m-bottom_medium">
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-blue">
+                        <div class="kpi-label">Active Loans Disbursed</div>
+                        <div class="kpi-value">₹{formattedActivePrincipal}</div>
+                        <div class="kpi-sub">{activeCount} Active Loan(s)</div>
+                    </div>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-green">
+                        <div class="kpi-label">Repaid So Far (Active)</div>
+                        <div class="kpi-value">₹{formattedActiveRepaid}</div>
+                        <div class="kpi-sub">Via Payroll EMI &amp; Direct Pay</div>
+                    </div>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-amber">
+                        <div class="kpi-label">Remaining Outstanding</div>
+                        <div class="kpi-value">₹{formattedActiveOutstanding}</div>
+                        <div class="kpi-sub">Pending Recovery Balance</div>
+                    </div>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-slate">
+                        <div class="kpi-label">Closed &amp; On-Hold</div>
+                        <div class="kpi-value">{completedCount} Completed</div>
+                        <div class="kpi-sub">{onHoldCount} Currently On Hold</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Filter Bar -->
+            <div class="slds-grid slds-wrap slds-gutters_small slds-grid_vertical-align-end slds-m-bottom_medium">
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_5-of-12">
+                    <lightning-input
+                        type="search"
+                        label="Search Loans"
+                        variant="label-hidden"
+                        placeholder="Search by employee name, Emp ID, loan #, department..."
+                        value={searchKey}
+                        onchange={handleSearchChange}>
+                    </lightning-input>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_3-of-12">
+                    <lightning-combobox
+                        label="Status Filter"
+                        variant="label-hidden"
+                        value={statusFilter}
+                        options={statusFilterOptions}
+                        onchange={handleStatusFilterChange}>
+                    </lightning-combobox>
+                </div>
+                <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-text-align_right slds-text-body_small slds-text-color_weak">
+                    Showing <strong>{filteredLoans.length}</strong> loan record(s)
+                </div>
+            </div>
+
+            <!-- Loans Table -->
+            <template if:true={hasFilteredLoans}>
+                <div class="slds-box slds-p-around_none table-scroll-box">
+                    <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-no-row-hover">
+                        <thead>
+                            <tr class="slds-line-height_reset">
+                                <th>Loan #</th>
+                                <th>Employee</th>
+                                <th class="slds-text-align_right">Principal</th>
+                                <th class="slds-text-align_right">Monthly EMI</th>
+                                <th style="min-width: 170px;">Repaid Progress</th>
+                                <th class="slds-text-align_right">Remaining Balance</th>
+                                <th>Deduction Start</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template for:each={filteredLoans} for:item="loan">
+                                <tr key={loan.id}>
+                                    <td><strong>{loan.name}</strong></td>
+                                    <td>
+                                        <div class="slds-font-weight_bold">{loan.employeeName}</div>
+                                        <div class="slds-text-body_small slds-text-color_weak">{loan.empCode} &bull; {loan.department}</div>
+                                    </td>
+                                    <td class="slds-text-align_right">
+                                        ₹{loan.loanAmountFormatted}
+                                        <div class="slds-text-body_small slds-text-color_weak">{loan.totalInstallments} mos</div>
+                                    </td>
+                                    <td class="slds-text-align_right">
+                                        ₹{loan.emiFormatted}
+                                        <template if:true={loan.hasOverride}>
+                                            <div class="override-tag">Next Override: ₹{loan.overrideFormatted}</div>
+                                        </template>
+                                    </td>
+                                    <td>
+                                        <div class="slds-grid slds-grid_align-spread slds-text-body_small slds-m-bottom_xxx-small">
+                                            <span>₹{loan.repaidFormatted}</span>
+                                            <span><strong>{loan.progressPercent}%</strong></span>
+                                        </div>
+                                        <div class="progress-track">
+                                            <div class="progress-fill" style={loan.progressStyle}></div>
+                                        </div>
+                                    </td>
+                                    <td class="slds-text-align_right">
+                                        <strong class={loan.balanceCss}>₹{loan.balanceFormatted}</strong>
+                                        <template if:true={loan.isActive}>
+                                            <div class="slds-text-body_small slds-text-color_weak">~{loan.estimatedRemainingMonths} EMI left</div>
+                                        </template>
+                                    </td>
+                                    <td>{loan.deductionStartDisplay}</td>
+                                    <td><span class={loan.statusBadgeCss}>{loan.status}</span></td>
+                                    <td>
+                                        <div class="slds-button-group" role="group">
+                                            <lightning-button label="Ledger" size="small" variant="neutral" data-id={loan.id} onclick={handleOpenLedgerModal}></lightning-button>
+                                            <template if:true={loan.isActive}>
+                                                <lightning-button label="Override EMI" size="small" variant="neutral" data-id={loan.id} onclick={handleOpenOverrideModal}></lightning-button>
+                                                <lightning-button label="Direct Pay" size="small" variant="brand-outline" data-id={loan.id} onclick={handleOpenDirectPayModal}></lightning-button>
+                                                <lightning-button label="Hold" size="small" variant="neutral" data-id={loan.id} onclick={handlePutOnHold}></lightning-button>
+                                            </template>
+                                            <template if:true={loan.isOnHold}>
+                                                <lightning-button label="Resume" size="small" variant="success" data-id={loan.id} onclick={handleResumeLoan}></lightning-button>
+                                                <lightning-button label="Cancel" size="small" variant="destructive-text" data-id={loan.id} onclick={handleCancelLoan}></lightning-button>
+                                            </template>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </template>
+
+            <template if:false={hasFilteredLoans}>
+                <div class="slds-box slds-theme_shade slds-text-align_center slds-p-around_large">
+                    <p class="slds-text-heading_small">No Loans Found</p>
+                    <p class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small">
+                        Adjust your filters or click <strong>Issue New Loan</strong> to create one.
+                    </p>
+                </div>
+            </template>
+        </template>
+
+        <!-- MODAL 1: Issue New Loan -->
+        <template if:true={showNewLoanModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header slds-theme_info">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" onclick={handleCloseModals}>
+                            <lightning-icon icon-name="utility:close" size="small" variant="inverse"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium">Issue New Employee Loan / Advance</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <lightning-combobox
+                            label="Select Employee"
+                            placeholder="Choose an employee..."
+                            value={newLoanEmpId}
+                            options={employeeComboboxOptions}
+                            onchange={handleNewLoanEmpChange}
+                            required
+                            class="slds-m-bottom_small">
+                        </lightning-combobox>
+
+                        <template if:true={selectedEmpOption}>
+                            <div class="slds-box slds-theme_shade slds-m-bottom_medium slds-text-body_small">
+                                <div>Monthly Gross Salary: <strong>₹{selectedEmpMonthlyGross}</strong> &bull; Max Eligible Limit (2&times; Gross): <strong>₹{selectedEmpMaxLoan}</strong></div>
+                                <template if:true={selectedEmpOption.hasActiveLoan}>
+                                    <div class="slds-text-color_error slds-m-top_xx-small slds-font-weight_bold">
+                                        Blocked: Employee already has Active loan ({selectedEmpOption.activeLoanName}). Only one Active loan is permitted at a time.
+                                    </div>
+                                </template>
+                            </div>
+                        </template>
+
+                        <div class="slds-grid slds-gutters_small">
+                            <div class="slds-col slds-size_1-of-2">
+                                <lightning-input
+                                    type="number"
+                                    label="Loan Amount (₹)"
+                                    value={newLoanAmount}
+                                    min="1"
+                                    step="0.01"
+                                    onchange={handleNewLoanAmountChange}
+                                    required>
+                                </lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-2">
+                                <lightning-input
+                                    type="number"
+                                    label="Tenure (Months)"
+                                    value={newLoanInstallments}
+                                    min="1"
+                                    max="60"
+                                    onchange={handleNewLoanTenureChange}
+                                    required>
+                                </lightning-input>
+                            </div>
+                        </div>
+
+                        <div class="slds-box slds-m-vertical_small emi-preview-box">
+                            Estimated Monthly Payroll Deduction (EMI): <strong>₹{newLoanEmiPreview}</strong> / month
+                        </div>
+
+                        <div class="slds-grid slds-gutters_small">
+                            <div class="slds-col slds-size_1-of-2">
+                                <lightning-input type="date" label="Deduction Start Date" value={newLoanStartDate} onchange={handleNewLoanStartChange} required></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-2">
+                                <lightning-input type="date" label="Disbursement Date" value={newLoanDisbDate} onchange={handleNewLoanDisbChange} required></lightning-input>
+                            </div>
+                        </div>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={handleCloseModals} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Create &amp; Activate Loan" variant="brand" onclick={handleSaveNewLoan} disabled={isSaveNewLoanDisabled}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+        <!-- MODAL 2: Repayment Ledger -->
+        <template if:true={showLedgerModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_medium">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <button class="slds-button slds-button_icon slds-modal__close" onclick={handleCloseModals}>
+                            <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium">Repayment Ledger &mdash; {activeModalLoan.name} ({activeModalLoan.employeeName})</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <div class="slds-grid slds-gutters_small slds-m-bottom_medium slds-box slds-theme_shade">
+                            <div class="slds-col">Principal: <strong>₹{activeModalLoan.loanAmountFormatted}</strong></div>
+                            <div class="slds-col">Paid So Far: <strong class="slds-text-color_success">₹{activeModalLoan.repaidFormatted}</strong></div>
+                            <div class="slds-col">Remaining: <strong class="slds-text-color_error">₹{activeModalLoan.balanceFormatted}</strong></div>
+                            <div class="slds-col">Status: <strong>{activeModalLoan.status}</strong></div>
+                        </div>
+                        <template if:true={hasModalRepayments}>
+                            <table class="slds-table slds-table_bordered slds-table_cell-buffer">
+                                <thead>
+                                    <tr>
+                                        <th>Receipt #</th>
+                                        <th>Date</th>
+                                        <th>Type</th>
+                                        <th>Payroll Period / Source</th>
+                                        <th class="slds-text-align_right">Amount Deducted</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={activeModalLoan.repayments} for:item="rep">
+                                        <tr key={rep.id}>
+                                            <td>{rep.name}</td>
+                                            <td>{rep.deductionDate}</td>
+                                            <td>{rep.sourceType}</td>
+                                            <td>{rep.periodName}</td>
+                                            <td class="slds-text-align_right"><strong>₹{rep.amountFormatted}</strong></td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </template>
+                        <template if:false={hasModalRepayments}>
+                            <p class="slds-text-align_center slds-p-around_medium slds-text-color_weak">
+                                No repayments have been recorded for this loan yet.
+                            </p>
+                        </template>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Close" onclick={handleCloseModals}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+        <!-- MODAL 3: One-Time EMI Override -->
+        <template if:true={showOverrideModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <button class="slds-button slds-button_icon slds-modal__close" onclick={handleCloseModals}>
+                            <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_small">One-Time EMI Override &mdash; {activeModalLoan.employeeName}</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <p class="slds-text-body_small slds-m-bottom_small">
+                            Regular EMI: <strong>₹{activeModalLoan.emiFormatted}</strong> &bull; Remaining Balance: <strong>₹{activeModalLoan.balanceFormatted}</strong>.
+                            Enter <strong>0</strong> or leave blank to clear override and revert to regular EMI.
+                        </p>
+                        <lightning-input
+                            type="number"
+                            label="Next Payroll Deduction Amount (₹)"
+                            value={overrideInputAmount}
+                            min="0"
+                            step="0.01"
+                            onchange={handleOverrideAmountChange}>
+                        </lightning-input>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={handleCloseModals} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Save Override" variant="brand" onclick={handleConfirmOverride} disabled={isSaving}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+        <!-- MODAL 4: Direct / Cash Settlement Payment -->
+        <template if:true={showDirectPayModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <button class="slds-button slds-button_icon slds-modal__close" onclick={handleCloseModals}>
+                            <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_small">Record Direct Repayment &mdash; {activeModalLoan.employeeName}</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <p class="slds-text-body_small slds-m-bottom_small">
+                            Record an off-payroll repayment (Bank Transfer / UPI / Early Settlement). Remaining Balance: <strong>₹{activeModalLoan.balanceFormatted}</strong>.
+                        </p>
+                        <div class="slds-grid slds-gutters_small">
+                            <div class="slds-col slds-size_1-of-2">
+                                <lightning-input type="number" label="Repayment Amount (₹)" value={directPayAmount} min="1" step="0.01" onchange={handleDirectPayAmountChange} required></lightning-input>
+                            </div>
+                            <div class="slds-col slds-size_1-of-2">
+                                <lightning-input type="date" label="Payment Date" value={directPayDate} onchange={handleDirectPayDateChange} required></lightning-input>
+                            </div>
+                        </div>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={handleCloseModals} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Record Payment" variant="brand" onclick={handleConfirmDirectPay} disabled={isSaving}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+    </div>
+</template>

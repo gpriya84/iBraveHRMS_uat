@@ -235,6 +235,18 @@
                     <span>{errorMessage}</span>
                 </div>
             </template>
+            <template if:true={messageWH}>
+                <div class="info-banner">
+                    <lightning-icon icon-name="utility:info" variant="info" size="x-small"></lightning-icon>
+                    <span>{messageWH}</span>
+                </div>
+            </template>
+            <template if:true={messageLeave}>
+                <div class="warning-banner">
+                    <lightning-icon icon-name="utility:warning" variant="warning" size="x-small"></lightning-icon>
+                    <span>{messageLeave}</span>
+                </div>
+            </template>
             <div class="horizontal-scroll-container">
                 <template for:each={rows} for:item="row" for:index="index">
                     <div class="row-block" key={row.clientKey}>
@@ -328,8 +340,20 @@
                     <span>{errorMessage}</span>
                 </div>
             </template>
+            <template if:true={messageWH}>
+                <div class="info-banner">
+                    <lightning-icon icon-name="utility:info" variant="info" size="x-small"></lightning-icon>
+                    <span>{messageWH}</span>
+                </div>
+            </template>
+            <template if:true={messageLeave}>
+                <div class="warning-banner">
+                    <lightning-icon icon-name="utility:warning" variant="warning" size="x-small"></lightning-icon>
+                    <span>{messageLeave}</span>
+                </div>
+            </template>
             <div class="row-block single-edit">
-                <lightning-input label="Date" type="date" value={entryDate} max={maxDate}
+                <lightning-input label="Date" type="date" data-field="date" value={entryDate} max={maxDate}
                     onchange={handleInputChange}></lightning-input>
                 <lightning-combobox label="Project *" value={entryProject} options={projectOptions}
                     onchange={handleInputChange} required></lightning-combobox>

@@ -782,7 +782,7 @@ export default class WeeklyTimesheetView extends LightningElement {
                 status: entry.Status__c,
                 approvalStatus: entry.Approval_Status__c || 'Draft',
                 statusClass: this.getStatusClass(entry.Approval_Status__c),
-                isApproved: entry.Approval_Status__c === 'Approved' || entry.Approval_Status__c === 'Submitted',
+                isApproved: entry.Approval_Status__c === 'Approved' || entry.Approval_Status__c === 'WH Entry - Approved' || entry.Approval_Status__c === 'Submitted' || entry.Approval_Status__c === 'WH Entry - Requested',
                 rawEntry: entry // Keep original for editing
             };
         }).sort((a, b) => new Date(a.date) - new Date(b.date));
@@ -802,10 +802,13 @@ export default class WeeklyTimesheetView extends LightningElement {
     getStatusClass(approvalStatus) {
         switch (approvalStatus) {
             case 'Approved':
+            case 'WH Entry - Approved':
                 return 'status-approved';
             case 'Submitted':
+            case 'WH Entry - Requested':
                 return 'status-submitted';
             case 'Rejected':
+            case 'WH Entry - Rejected':
                 return 'status-rejected';
             case 'Draft':
             default:
@@ -830,12 +833,12 @@ export default class WeeklyTimesheetView extends LightningElement {
 
     // Count of entries NOT yet approved (will be sent to manager)
     get pendingEntriesCount() {
-        return this.weeklyEntries.filter(e => e.approvalStatus !== 'Approved').length;
+        return this.weeklyEntries.filter(e => e.approvalStatus !== 'Approved' && e.approvalStatus !== 'WH Entry - Approved').length;
     }
 
     // Count of entries already approved (will be skipped)
     get approvedEntriesCount() {
-        return this.weeklyEntries.filter(e => e.approvalStatus === 'Approved').length;
+        return this.weeklyEntries.filter(e => e.approvalStatus === 'Approved' || e.approvalStatus === 'WH Entry - Approved').length;
     }
 
     // Show the info banner only when some entries are already approved
@@ -855,17 +858,55 @@ export default class WeeklyTimesheetView extends LightningElement {
         return this.formatDate(endDate);
     }
 
-    // Calculate weekly totals
+    // Calculate accurate weekly totals based on aggregated daily rules (8h/day, 40h/week)
+    get weekSummary() {
+        if (!this.weeklyEntries || this.weeklyEntries.length === 0) {
+            return { total: '0.00', regular: '0.00', overtime: '0.00' };
+        }
+
+        // 1. Group by date to handle split entries in a single day
+        const dailyTotalsByDate = {};
+        this.weeklyEntries.forEach(entry => {
+            // Using rawEntry.Date__c for reliability as it's consistent YYYY-MM-DD
+            const dateStr = entry.rawEntry?.Date__c || entry.date || '';
+            if (dateStr) {
+                if (!dailyTotalsByDate[dateStr]) dailyTotalsByDate[dateStr] = 0;
+                dailyTotalsByDate[dateStr] += (entry.totalHours || 0);
+            }
+        });
+
+        let totalWeeklyHours = 0;
+        let totalCappedDailyHours = 0;
+
+        // 2. Apply Daily Rule (cap regular hours at 8 per day across all entries on that day)
+        for (const date in dailyTotalsByDate) {
+            const daySum = dailyTotalsByDate[date];
+            totalWeeklyHours += daySum;
+            totalCappedDailyHours += Math.min(8, daySum);
+        }
+
+        // 3. Apply Weekly Rule (cap regular hours at 40 per week)
+        const finalRegular = Math.min(40, totalCappedDailyHours);
+        const finalOvertime = Math.max(0, totalWeeklyHours - finalRegular);
+
+        return {
+            total: totalWeeklyHours.toFixed(2),
+            regular: finalRegular.toFixed(2),
+            overtime: finalOvertime.toFixed(2)
+        };
+    }
+
+    // Calculate weekly totals (displayed in HTML)
     get weekTotalHours() {
-        return this.weeklyEntries.reduce((sum, entry) => sum + (entry.totalHours || 0), 0).toFixed(2);
+        return this.weekSummary.total;
     }
 
     get weekRegularHours() {
-        return this.weeklyEntries.reduce((sum, entry) => sum + (entry.hours || 0), 0).toFixed(2);
+        return this.weekSummary.regular;
     }
 
     get weekOvertimeHours() {
-        return this.weeklyEntries.reduce((sum, entry) => sum + (entry.overtime || 0), 0).toFixed(2);
+        return this.weekSummary.overtime;
     }
 
     // Navigation handlers
@@ -946,7 +987,21 @@ export default class WeeklyTimesheetView extends LightningElement {
         } catch (error) {
             console.error('=== SUBMIT FAILED ===');
             console.error('Error details:', error);
-            const errorMsg = error.body?.message || 'Failed to submit timesheet for approval';
+            let errorMsg = error.body?.message;
+            if (!errorMsg || errorMsg.toLowerCase().includes('script-thrown') || errorMsg === 'Apex error') {
+                if (error.body?.pageErrors && error.body.pageErrors.length > 0) {
+                    errorMsg = error.body.pageErrors[0].message;
+                } else if (error.body?.fieldErrors) {
+                    const firstField = Object.keys(error.body.fieldErrors)[0];
+                    if (firstField && error.body.fieldErrors[firstField].length > 0) {
+                        errorMsg = error.body.fieldErrors[firstField][0].message;
+                    }
+                } else if (error.message && !error.message.toLowerCase().includes('script-thrown')) {
+                    errorMsg = error.message;
+                } else {
+                    errorMsg = 'Please wait for Manager Approval for Weekend/Holiday entries before submitting the weekly record.';
+                }
+            }
             await this.showToast('Error', errorMsg, 'error');
         } finally {
             this.isLoading = false;
@@ -957,7 +1012,7 @@ export default class WeeklyTimesheetView extends LightningElement {
         return new Promise(resolve => setTimeout(resolve, ms));
     }
     handleExportExcel() {
-        console.log('=== Starting Export ===');
+        console.log('=== Starting Enhanced Excel Export ===');
         this.isLoading = true;
 
         try {
@@ -966,46 +1021,200 @@ export default class WeeklyTimesheetView extends LightningElement {
                 return;
             }
 
-            console.log('Exporting', this.weeklyEntries.length, 'entries');
-
-            let csvContent = '\uFEFF';
-
-            csvContent += `Weekly Timesheet - Week ${this.currentWeekNumber}, ${this.currentYear}\n`;
-            csvContent += `${this.weekStartDate} - ${this.weekEndDate}\n`;
-            csvContent += '\n';
-
-            csvContent += 'Date,Day,Project,Task,Regular Hours,Overtime Hours,Total Hours,Approval Status\n';
+            // 1. Calculate project-wise breakdown and totals
+            const projectSummaryMap = {};
+            let grandRegular = 0;
+            let grandOvertime = 0;
+            let grandTotal = 0;
 
             this.weeklyEntries.forEach(entry => {
-                const date = String(entry.date || '').replace(/,/g, ';');
-                const day = String(entry.day || '').replace(/,/g, ';');
-                const project = String(entry.project || '').replace(/,/g, ';');
-                const task = String(entry.task || '').replace(/,/g, ';');
-                const description = String(entry.description || '').replace(/,/g, ';');
-                const regular = entry.hours || 0;
-                const overtime = entry.overtime || 0;
-                const total = entry.totalHours || 0;
-                const status = String(entry.approvalStatus || 'Draft').replace(/,/g, ';');
+                const projName = entry.project || 'Unassigned';
+                const reg = parseFloat(entry.hours) || 0;
+                const ot = parseFloat(entry.overtime) || 0;
+                const tot = parseFloat(entry.totalHours) || (reg + ot);
 
-                csvContent += `${date},${day},${project},${task},${regular},${overtime},${total},${status}\n`;
+                grandRegular += reg;
+                grandOvertime += ot;
+                grandTotal += tot;
+
+                if (!projectSummaryMap[projName]) {
+                    projectSummaryMap[projName] = { regular: 0, overtime: 0, total: 0 };
+                }
+                projectSummaryMap[projName].regular += reg;
+                projectSummaryMap[projName].overtime += ot;
+                projectSummaryMap[projName].total += tot;
             });
 
-            csvContent += '\n';
-            csvContent += 'WEEK SUMMARY\n';
-            csvContent += `Total Regular Hours,${this.weekRegularHours}\n`;
-            csvContent += `Total Overtime Hours,${this.weekOvertimeHours}\n`;
-            csvContent += `Total Hours,${this.weekTotalHours}\n`;
+            // 2. Build rows for main timesheet table
+            let rowsHtml = '';
+            this.weeklyEntries.forEach((entry, index) => {
+                const isZebra = index % 2 === 1;
+                const rowBg = isZebra ? '#F8FAFC' : '#FFFFFF';
+                const status = entry.approvalStatus || 'Draft';
+                
+                let statusBg = '#F3F4F6';
+                let statusColor = '#374151';
+                if (status === 'Approved' || status === 'WH Entry - Approved') {
+                    statusBg = '#DCFCE7';
+                    statusColor = '#166534';
+                } else if (status === 'Submitted') {
+                    statusBg = '#DBEAFE';
+                    statusColor = '#1E40AF';
+                } else if (status === 'Rejected') {
+                    statusBg = '#FEE2E2';
+                    statusColor = '#991B1B';
+                }
 
-            csvContent += '\n';
-            csvContent += `Week Number,${this.currentWeekNumber}\n`;
-            csvContent += `Year,${this.currentYear}\n`;
-            csvContent += `Export Date,${new Date().toLocaleString()}\n`;
+                rowsHtml += `
+                <tr style="height: 26px;">
+                    <td style="background-color: ${rowBg}; border: 1px solid #CBD5E1; text-align: center; padding: 6px; font-size: 10pt; mso-number-format: '\\@';">${entry.date || '-'}</td>
+                    <td style="background-color: ${rowBg}; border: 1px solid #CBD5E1; text-align: center; padding: 6px; font-size: 10pt;">${entry.day || '-'}</td>
+                    <td style="background-color: ${rowBg}; border: 1px solid #CBD5E1; text-align: left; padding: 6px; font-size: 10pt; font-weight: 600; color: #0F172A;">${entry.project || '-'}</td>
+                    <td style="background-color: ${rowBg}; border: 1px solid #CBD5E1; text-align: left; padding: 6px; font-size: 10pt; color: #334155;">${entry.task || '-'}</td>
+                    <td style="background-color: ${rowBg}; border: 1px solid #CBD5E1; text-align: right; padding: 6px; font-size: 10pt; mso-number-format: '0\\.00';">${(entry.hours || 0).toFixed(2)}</td>
+                    <td style="background-color: ${rowBg}; border: 1px solid #CBD5E1; text-align: right; padding: 6px; font-size: 10pt; mso-number-format: '0\\.00';">${(entry.overtime || 0).toFixed(2)}</td>
+                    <td style="background-color: ${rowBg}; border: 1px solid #CBD5E1; text-align: right; padding: 6px; font-size: 10pt; font-weight: 600; color: #0176D3; mso-number-format: '0\\.00';">${(entry.totalHours || 0).toFixed(2)}</td>
+                    <td style="border: 1px solid #CBD5E1; text-align: center; padding: 6px; font-size: 9.5pt; font-weight: bold; background-color: ${statusBg}; color: ${statusColor};">${status}</td>
+                </tr>`;
+            });
 
-            console.log('CSV generated, size:', csvContent.length, 'characters');
+            // 3. Build Project Summary Rows
+            let projectRowsHtml = '';
+            for (const proj in projectSummaryMap) {
+                const p = projectSummaryMap[proj];
+                const pct = grandTotal > 0 ? ((p.total / grandTotal) * 100).toFixed(1) : '0.0';
+                projectRowsHtml += `
+                <tr style="height: 24px;">
+                    <td colspan="3" style="background-color: #FFFFFF; border: 1px solid #CBD5E1; text-align: left; padding: 5px; font-size: 9.5pt; font-weight: 600; color: #1E293B;">${proj}</td>
+                    <td style="background-color: #FFFFFF; border: 1px solid #CBD5E1; text-align: right; padding: 5px; font-size: 9.5pt; mso-number-format: '0\\.00';">${p.regular.toFixed(2)}</td>
+                    <td style="background-color: #FFFFFF; border: 1px solid #CBD5E1; text-align: right; padding: 5px; font-size: 9.5pt; mso-number-format: '0\\.00';">${p.overtime.toFixed(2)}</td>
+                    <td style="background-color: #FFFFFF; border: 1px solid #CBD5E1; text-align: right; padding: 5px; font-size: 9.5pt; font-weight: bold; mso-number-format: '0\\.00';">${p.total.toFixed(2)}</td>
+                    <td colspan="2" style="background-color: #FFFFFF; border: 1px solid #CBD5E1; text-align: center; padding: 5px; font-size: 9.5pt; color: #64748B;">${pct}%</td>
+                </tr>`;
+            }
 
-            const filename = `Timesheet_Week${this.currentWeekNumber}_${this.currentYear}.csv`;
+            const exportDateTime = new Date().toLocaleString('en-US', {
+                dateStyle: 'medium',
+                timeStyle: 'short'
+            });
 
-            const dataUri = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csvContent);
+            // 4. Construct complete XML/HTML Excel document
+            const excelTemplate = `
+            <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+            <head>
+                <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+                <!--[if gte mso 9]>
+                <xml>
+                    <x:ExcelWorkbook>
+                        <x:ExcelWorksheets>
+                            <x:ExcelWorksheet>
+                                <x:Name>Weekly Timesheet</x:Name>
+                                <x:WorksheetOptions>
+                                    <x:DisplayGridlines/>
+                                </x:WorksheetOptions>
+                            </x:ExcelWorksheet>
+                        </x:ExcelWorksheets>
+                    </x:ExcelWorkbook>
+                </xml>
+                <![endif]-->
+                <style>
+                    body { font-family: 'Segoe UI', Calibri, Arial, sans-serif; font-size: 10pt; color: #1E293B; }
+                    table { border-collapse: collapse; }
+                </style>
+            </head>
+            <body>
+                <table>
+                    <col width="110">
+                    <col width="100">
+                    <col width="220">
+                    <col width="300">
+                    <col width="110">
+                    <col width="110">
+                    <col width="110">
+                    <col width="130">
+                    
+                    <!-- Corporate Header Banner -->
+                    <tr style="height: 38px;">
+                        <td colspan="8" style="background-color: #014486; color: #FFFFFF; font-size: 15pt; font-weight: bold; text-align: center; vertical-align: middle; border: 1px solid #014486;">
+                            QUADROBAY TECHNOLOGIES - TIMESHEET REPORT
+                        </td>
+                    </tr>
+                    <tr style="height: 24px;">
+                        <td colspan="8" style="background-color: #0176D3; color: #FFFFFF; font-size: 11pt; font-weight: 600; text-align: center; vertical-align: middle; border: 1px solid #0176D3;">
+                            Weekly Timesheet: Week ${this.currentWeekNumber}, ${this.currentYear} (${this.weekStartDate} - ${this.weekEndDate})
+                        </td>
+                    </tr>
+                    
+                    <!-- Blank separator -->
+                    <tr style="height: 12px;"><td colspan="8"></td></tr>
+
+                    <!-- Metadata Section Card -->
+                    <tr style="height: 24px;">
+                        <td colspan="2" style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Total Regular Hours:</td>
+                        <td style="background-color: #FFFFFF; font-weight: bold; color: #0F172A; border: 1px solid #CBD5E1; padding: 6px; text-align: right; mso-number-format: '0\\.00';">${parseFloat(this.weekRegularHours).toFixed(2)} hrs</td>
+                        <td style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Total Overtime Hours:</td>
+                        <td style="background-color: #FFFFFF; font-weight: bold; color: #D97706; border: 1px solid #CBD5E1; padding: 6px; text-align: right; mso-number-format: '0\\.00';">${parseFloat(this.weekOvertimeHours).toFixed(2)} hrs</td>
+                        <td colspan="2" style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Grand Total Hours:</td>
+                        <td style="background-color: #EFF6FF; font-weight: bold; color: #0176D3; font-size: 11pt; border: 1px solid #CBD5E1; padding: 6px; text-align: right; mso-number-format: '0\\.00';">${parseFloat(this.weekTotalHours).toFixed(2)} hrs</td>
+                    </tr>
+                    <tr style="height: 24px;">
+                        <td colspan="2" style="background-color: #F1F5F9; font-weight: bold; color: #475569; border: 1px solid #CBD5E1; padding: 6px;">Export Timestamp:</td>
+                        <td colspan="6" style="background-color: #FFFFFF; color: #64748B; border: 1px solid #CBD5E1; padding: 6px;">${exportDateTime}</td>
+                    </tr>
+
+                    <!-- Blank separator -->
+                    <tr style="height: 16px;"><td colspan="8"></td></tr>
+
+                    <!-- Main Data Table Headers -->
+                    <tr style="height: 30px;">
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: center; width: 110px;">Date</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: center; width: 100px;">Day</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: left; width: 220px;">Project</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: left; width: 300px;">Task Description</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: right; width: 110px;">Regular (h)</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: right; width: 110px;">Overtime (h)</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: right; width: 110px;">Total (h)</th>
+                        <th style="background-color: #1E293B; color: #FFFFFF; border: 1px solid #334155; padding: 8px; font-weight: bold; text-align: center; width: 130px;">Approval Status</th>
+                    </tr>
+
+                    <!-- Data Rows -->
+                    ${rowsHtml}
+
+                    <!-- Total Summary Row -->
+                    <tr style="height: 30px; font-weight: bold;">
+                        <td colspan="4" style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 10pt; text-align: right; color: #0F172A; text-transform: uppercase;">
+                            Total Weekly Hours:
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 10pt; text-align: right; color: #0F172A; mso-number-format: '0\\.00';">
+                            ${parseFloat(this.weekRegularHours).toFixed(2)}
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 10pt; text-align: right; color: #D97706; mso-number-format: '0\\.00';">
+                            ${parseFloat(this.weekOvertimeHours).toFixed(2)}
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; font-size: 11pt; text-align: right; color: #0176D3; mso-number-format: '0\\.00';">
+                            ${parseFloat(this.weekTotalHours).toFixed(2)}
+                        </td>
+                        <td style="background-color: #E2E8F0; border: 1px solid #94A3B8; padding: 6px; text-align: center; color: #64748B;">-</td>
+                    </tr>
+
+                    <!-- Blank separator -->
+                    <tr style="height: 20px;"><td colspan="8"></td></tr>
+
+                    <!-- Project-Wise Breakdown Header -->
+                    <tr style="height: 26px;">
+                        <th colspan="3" style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: left;">Project-wise Breakdown</th>
+                        <th style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: right;">Regular (h)</th>
+                        <th style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: right;">Overtime (h)</th>
+                        <th style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: right;">Total Hours</th>
+                        <th colspan="2" style="background-color: #334155; color: #FFFFFF; border: 1px solid #475569; padding: 6px; font-weight: bold; text-align: center;">% Allocation</th>
+                    </tr>
+                    ${projectRowsHtml}
+                </table>
+            </body>
+            </html>`;
+
+            const filename = `Timesheet_Week${this.currentWeekNumber}_${this.currentYear}.xls`;
+            const dataUri = 'data:application/vnd.ms-excel;charset=utf-8,' + encodeURIComponent(excelTemplate);
 
             const link = document.createElement('a');
             link.setAttribute('href', dataUri);
@@ -1016,8 +1225,8 @@ export default class WeeklyTimesheetView extends LightningElement {
             link.click();
             document.body.removeChild(link);
 
-            console.log('=== Export Completed Successfully ===');
-            this.showToast('Success', 'Timesheet exported successfully', 'success');
+            console.log('=== Enhanced Excel Export Completed Successfully ===');
+            this.showToast('Success', 'Timesheet Excel report downloaded successfully', 'success');
 
         } catch (error) {
             console.error('=== Export Failed ===');

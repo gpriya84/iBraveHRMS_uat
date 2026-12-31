@@ -1,0 +1,518 @@
+<template>
+    <div class="admin-container">
+        <!-- Main Card -->
+        <lightning-card title="Tax Declaration Admin Review & Approval" icon-name="standard:employee_job_summary">
+            
+            <!-- Actions Slot: Cut-Off Badge, Financial Year Selector & Refresh -->
+            <div slot="actions" class="slds-grid slds-grid_vertical-align-center slds-gutters_x-small">
+                <div class="slds-col">
+                    <span class="slds-badge slds-badge_lightest" title="Tax proof submission deadline for selected FY">
+                        📅 {cutoffBadgeLabel}
+                    </span>
+                </div>
+                <div class="slds-col">
+                    <lightning-button
+                        label="Adjust Cut-Off"
+                        size="small"
+                        variant="neutral"
+                        onclick={handleOpenCutoffModal}
+                    ></lightning-button>
+                </div>
+                <div class="slds-col">
+                    <lightning-combobox
+                        name="financialYear"
+                        label="Financial Year"
+                        variant="label-hidden"
+                        value={selectedFinancialYear}
+                        options={financialYearOptions}
+                        onchange={handleYearChange}
+                        style="min-width: 170px;"
+                    ></lightning-combobox>
+                </div>
+                <div class="slds-col">
+                    <lightning-button-icon
+                        icon-name="utility:refresh"
+                        alternative-text="Refresh Declarations"
+                        title="Refresh"
+                        onclick={handleRefresh}
+                        variant="border-filled"
+                    ></lightning-button-icon>
+                </div>
+            </div>
+
+            <div class="slds-p-around_medium">
+                
+                <!-- KPI Summary Metric Tiles -->
+                <div class="slds-grid slds-wrap slds-gutters slds-m-bottom_large">
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                        <div class="kpi-card kpi-total">
+                            <div class="kpi-icon-container bg-blue">
+                                <lightning-icon icon-name="standard:user" size="small" variant="inverse"></lightning-icon>
+                            </div>
+                            <div class="kpi-content">
+                                <p class="kpi-label">Total Declarations</p>
+                                <h2 class="kpi-value">{metrics.totalCount}</h2>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                        <div class="kpi-card kpi-pending" onclick={filterByPending} style="cursor: pointer;" title="Click to filter pending">
+                            <div class="kpi-icon-container bg-amber">
+                                <lightning-icon icon-name="standard:task2" size="small" variant="inverse"></lightning-icon>
+                            </div>
+                            <div class="kpi-content">
+                                <p class="kpi-label">Pending Review</p>
+                                <h2 class="kpi-value text-amber">{metrics.pendingCount}</h2>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                        <div class="kpi-card kpi-approved" onclick={filterByApproved} style="cursor: pointer;" title="Click to filter approved">
+                            <div class="kpi-icon-container bg-green">
+                                <lightning-icon icon-name="standard:task" size="small" variant="inverse"></lightning-icon>
+                            </div>
+                            <div class="kpi-content">
+                                <p class="kpi-label">Approved</p>
+                                <h2 class="kpi-value text-green">{metrics.approvedCount}</h2>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-4 slds-m-bottom_small">
+                        <div class="kpi-card kpi-rejected" onclick={filterByRejected} style="cursor: pointer;" title="Click to filter rejected">
+                            <div class="kpi-icon-container bg-red">
+                                <lightning-icon icon-name="standard:first_non_empty" size="small" variant="inverse"></lightning-icon>
+                            </div>
+                            <div class="kpi-content">
+                                <p class="kpi-label">Rejected / Revision</p>
+                                <h2 class="kpi-value text-red">{metrics.rejectedCount}</h2>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Filters & Search Toolbar -->
+                <div class="toolbar-container slds-grid slds-wrap slds-grid_align-spread slds-grid_vertical-align-center slds-m-bottom_medium">
+                    <!-- Status Filter Pills -->
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_auto slds-m-bottom_x-small">
+                        <div class="filter-pills">
+                            <button class={allFilterClass} data-status="All" onclick={handleStatusFilter}>
+                                All ({metrics.totalCount})
+                            </button>
+                            <button class={submittedFilterClass} data-status="Submitted" onclick={handleStatusFilter}>
+                                Pending Review ({metrics.pendingCount})
+                            </button>
+                            <button class={approvedFilterClass} data-status="Approved" onclick={handleStatusFilter}>
+                                Approved ({metrics.approvedCount})
+                            </button>
+                            <button class={rejectedFilterClass} data-status="Rejected" onclick={handleStatusFilter}>
+                                Rejected ({metrics.rejectedCount})
+                            </button>
+                            <button class={draftFilterClass} data-status="Draft" onclick={handleStatusFilter}>
+                                Draft ({metrics.draftCount})
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Search Input -->
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-m-bottom_x-small">
+                        <lightning-input
+                            type="search"
+                            label="Search"
+                            variant="label-hidden"
+                            placeholder="Search by Employee Name, Emp ID, or Dept..."
+                            value={searchKey}
+                            onchange={handleSearchChange}
+                        ></lightning-input>
+                    </div>
+                </div>
+
+                <!-- Loading Spinner -->
+                <template if:true={isLoading}>
+                    <div class="spinner-holder">
+                        <lightning-spinner alternative-text="Loading declarations..." size="medium"></lightning-spinner>
+                    </div>
+                </template>
+
+                <!-- Declarations Data Table -->
+                <template if:false={isLoading}>
+                    <template if:true={hasDeclarations}>
+                        <div class="table-card slds-scrollable_x">
+                            <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-table_hover custom-table">
+                                <thead>
+                                    <tr class="slds-line-height_reset">
+                                        <th scope="col"><div class="slds-truncate" title="Employee">Employee</div></th>
+                                        <th scope="col"><div class="slds-truncate" title="Emp ID">Emp ID</div></th>
+                                        <th scope="col"><div class="slds-truncate" title="Department">Department</div></th>
+                                        <th scope="col"><div class="slds-truncate" title="Regime">Tax Regime</div></th>
+                                        <th scope="col" class="slds-text-align_right"><div class="slds-truncate" title="80C Claim">80C Total</div></th>
+                                        <th scope="col" class="slds-text-align_right"><div class="slds-truncate" title="80D Claim">80D Total</div></th>
+                                        <th scope="col" class="slds-text-align_right"><div class="slds-truncate" title="Other Claim">Other Claim</div></th>
+                                        <th scope="col" class="slds-text-align_center"><div class="slds-truncate" title="Proofs Attached">Proofs</div></th>
+                                        <th scope="col" class="slds-text-align_center"><div class="slds-truncate" title="Status">Status</div></th>
+                                        <th scope="col" class="slds-text-align_center"><div class="slds-truncate" title="Actions">Actions</div></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={declarations} for:item="row">
+                                        <tr key={row.id} class="slds-hint-parent table-row">
+                                            <td>
+                                                <div class="emp-profile">
+                                                    <div class="avatar-circle">{row.employeeInitials}</div>
+                                                    <div class="emp-meta">
+                                                        <strong class="emp-name">{row.employeeName}</strong>
+                                                        <span class="emp-email">{row.employeeEmail}</span>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                            <td><span class="slds-badge slds-badge_lightest">{row.employeeId}</span></td>
+                                            <td>{row.department}</td>
+                                            <td>
+                                                <span class={row.regimeClass}>{row.taxRegime}</span>
+                                            </td>
+                                            <td class="slds-text-align_right font-semibold">
+                                                ₹{row.formatted80C}
+                                            </td>
+                                            <td class="slds-text-align_right font-semibold">
+                                                ₹{row.formatted80D}
+                                            </td>
+                                            <td class="slds-text-align_right font-semibold">
+                                                ₹{row.formattedOther}
+                                            </td>
+                                            <td class="slds-text-align_center">
+                                                <template if:true={row.hasProofs}>
+                                                    <span class="badge-proofs">
+                                                        📁 {row.proofCount} files
+                                                    </span>
+                                                </template>
+                                                <template if:false={row.hasProofs}>
+                                                    <span class="slds-text-color_weak">-</span>
+                                                </template>
+                                            </td>
+                                            <td class="slds-text-align_center">
+                                                <span class={row.statusBadgeClass}>{row.status}</span>
+                                                <template if:true={row.adminAdjusted}>
+                                                    <div><span class="slds-badge slds-badge_lightest slds-m-top_xxx-small">Admin Edited</span></div>
+                                                </template>
+                                                <template if:true={row.adminOverrideUnlocked}>
+                                                    <div><span class="slds-badge slds-theme_warning slds-m-top_xxx-small">Unlocked</span></div>
+                                                </template>
+                                            </td>
+                                            <td class="slds-text-align_center">
+                                                <lightning-button
+                                                    label="Review & Approve"
+                                                    icon-name="utility:preview"
+                                                    variant="neutral"
+                                                    size="small"
+                                                    data-id={row.id}
+                                                    onclick={handleOpenReview}
+                                                ></lightning-button>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </template>
+
+                    <template if:false={hasDeclarations}>
+                        <div class="empty-state slds-text-align_center slds-p-around_xx-large">
+                            <lightning-icon icon-name="utility:search" size="large" variant="warning"></lightning-icon>
+                            <h3 class="slds-text-heading_medium slds-m-top_medium">No Tax Declarations Found</h3>
+                            <p class="slds-text-color_weak slds-m-top_xx-small">
+                                No investment declarations match the selected filter (Status: <strong>{selectedStatusFilter}</strong>, FY: <strong>{selectedFinancialYear}</strong>).
+                            </p>
+                        </div>
+                    </template>
+                </template>
+
+            </div>
+        </lightning-card>
+
+        <!-- Review & Approval Modal / Drawer -->
+        <template if:true={isReviewModalOpen}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_large" aria-modal="true">
+                <div class="slds-modal__container review-modal-container">
+                    
+                    <!-- Modal Header -->
+                    <header class="slds-modal__header modal-header-custom">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseModal}>
+                            <lightning-icon icon-name="utility:close" size="small" variant="inverse"></lightning-icon>
+                            <span class="slds-assistive-text">Close</span>
+                        </button>
+                        <div class="slds-grid slds-grid_vertical-align-center slds-grid_align-spread">
+                            <div class="slds-media slds-media_center">
+                                <div class="slds-media__figure">
+                                    <div class="avatar-large">{selectedDetail.employeeInitials}</div>
+                                </div>
+                                <div class="slds-media__body slds-text-align_left">
+                                    <h2 class="slds-text-heading_medium font-bold text-white">
+                                        {selectedDetail.employeeName}
+                                    </h2>
+                                    <p class="text-white-subtle">
+                                        Emp ID: <strong>{selectedDetail.employeeId}</strong> | Dept: <strong>{selectedDetail.department}</strong> | FY: <strong>{selectedDetail.declaration.Financial_Year__c}</strong>
+                                    </p>
+                                </div>
+                            </div>
+                            <div>
+                                <span class={selectedDetail.statusBadgeClass}>{selectedDetail.declaration.Status__c}</span>
+                            </div>
+                        </div>
+                    </header>
+
+                    <!-- Modal Body -->
+                    <div class="slds-modal__content slds-p-around_large modal-body-custom">
+                        
+                        <!-- Tax Regime & Verified Totals Banner -->
+                        <div class="regime-banner slds-m-bottom_medium">
+                            <div class="slds-grid slds-wrap slds-grid_align-spread slds-grid_vertical-align-center">
+                                <div>
+                                    <span class="slds-text-title_caps">Selected Tax Regime</span>
+                                    <h3 class="slds-text-heading_small font-bold">{selectedDetail.declaration.Tax_Regime__c}</h3>
+                                </div>
+                                <div class="slds-text-align_center">
+                                    <span class="slds-text-title_caps">Verified 80C / 80D</span>
+                                    <h3 class="slds-text-heading_small font-bold text-blue">₹{editedTotal80C} &nbsp;|&nbsp; ₹{editedTotal80D}</h3>
+                                </div>
+                                <div>
+                                    <template if:true={selectedDetail.isUnlocked}>
+                                        <lightning-button
+                                            label="Re-Lock Employee Edits"
+                                            icon-name="utility:lock"
+                                            size="small"
+                                            variant="neutral"
+                                            onclick={handleToggleUnlock}
+                                            disabled={isSavingDecision}
+                                        ></lightning-button>
+                                    </template>
+                                    <template if:false={selectedDetail.isUnlocked}>
+                                        <lightning-button
+                                            label="Unlock for Resubmission"
+                                            icon-name="utility:unlock"
+                                            size="small"
+                                            variant="neutral"
+                                            onclick={handleToggleUnlock}
+                                            disabled={isSavingDecision}
+                                        ></lightning-button>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+
+                        <template if:true={selectedDetail.hasOriginalSnapshot}>
+                            <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                                <p class="slds-text-body_small">
+                                    <strong>Audit Trail:</strong> {selectedDetail.declaration.Original_Claimed_Snapshot__c}
+                                </p>
+                            </div>
+                        </template>
+
+                        <!-- 2-Column Grid: Left: Editable Verification Table | Right: Proof Documents -->
+                        <div class="slds-grid slds-wrap slds-gutters">
+                            
+                            <!-- Left Column: Itemized Verification & Admin Amount Adjustments -->
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_7-of-12 slds-m-bottom_medium">
+                                <div class="section-card">
+                                    <div class="slds-grid slds-grid_align-spread slds-grid_vertical-align-center slds-m-bottom_small">
+                                        <h4 class="section-title slds-m-bottom_none">📊 Itemized Proof Verification &amp; Admin Edit</h4>
+                                        <lightning-button
+                                            label="Zero Unproven Claims"
+                                            size="small"
+                                            variant="destructive-text"
+                                            onclick={handleZeroUnprovenItems}
+                                            title="Set claimed items without matching proofs to ₹0"
+                                        ></lightning-button>
+                                    </div>
+                                    
+                                    <table class="slds-table slds-table_bordered slds-table_compact detail-table">
+                                        <thead>
+                                            <tr class="slds-line-height_reset">
+                                                <th>Section / Component</th>
+                                                <th>Proof Status</th>
+                                                <th class="slds-text-align_right" style="width: 155px;">Approved Amount (₹)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template for:each={editableItemRows} for:item="item">
+                                                <tr key={item.key}>
+                                                    <td>
+                                                        <strong>{item.label}</strong>
+                                                        <div class="slds-text-body_small slds-text-color_weak">{item.limit}</div>
+                                                    </td>
+                                                    <td>
+                                                        <span class={item.proofBadgeClass}>{item.proofStatus}</span>
+                                                    </td>
+                                                    <td>
+                                                        <lightning-input
+                                                            type="number"
+                                                            variant="label-hidden"
+                                                            label={item.label}
+                                                            value={item.value}
+                                                            data-key={item.key}
+                                                            onchange={handleEditAmountChange}
+                                                            min="0"
+                                                        ></lightning-input>
+                                                    </td>
+                                                </tr>
+                                            </template>
+                                            <tr class="subtotal-row">
+                                                <td><strong>Verified Section 80C Total</strong></td>
+                                                <td>Max ₹1,50,000</td>
+                                                <td class="slds-text-align_right font-bold text-blue">₹{editedTotal80C}</td>
+                                            </tr>
+                                            <tr class="subtotal-row">
+                                                <td><strong>Verified Section 80D Total</strong></td>
+                                                <td>Health Insurance</td>
+                                                <td class="slds-text-align_right font-bold text-green">₹{editedTotal80D}</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Right Column: Attached Proof Documents & Audit Trail -->
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_5-of-12">
+                                
+                                <!-- Proof Documents -->
+                                <div class="section-card slds-m-bottom_medium">
+                                    <h4 class="section-title">📁 Attached Proof Documents ({selectedDetail.proofCount})</h4>
+                                    
+                                    <template if:true={selectedDetail.hasProofs}>
+                                        <div class="proofs-list">
+                                            <template for:each={selectedDetail.proofs} for:item="doc">
+                                                <div key={doc.documentId} class="proof-item slds-grid slds-grid_vertical-align-center slds-grid_align-spread">
+                                                    <div class="slds-grid slds-grid_vertical-align-center">
+                                                        <div class="doc-icon">
+                                                            <lightning-icon icon-name="doctype:attachment" size="small"></lightning-icon>
+                                                        </div>
+                                                        <div class="slds-m-left_small">
+                                                            <p class="doc-title" title={doc.title}>{doc.title}</p>
+                                                            <p class="doc-size">
+                                                                <span class="slds-badge slds-badge_lightest slds-m-right_xx-small">{doc.categoryLabel}</span>
+                                                                .{doc.fileExtension} • {doc.formattedSize}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <a href={doc.downloadUrl} target="_blank" class="slds-button slds-button_outline-brand slds-button_small">
+                                                        Download
+                                                    </a>
+                                                </div>
+                                            </template>
+                                        </div>
+                                    </template>
+
+                                    <template if:false={selectedDetail.hasProofs}>
+                                        <div class="slds-p-around_medium slds-theme_shade slds-text-align_center slds-radius">
+                                            <p class="slds-text-color_error">⚠️ No proof documents attached by employee.</p>
+                                        </div>
+                                    </template>
+                                </div>
+
+                                <!-- Review Decision Card -->
+                                <div class="section-card review-decision-card">
+                                    <h4 class="section-title">✍️ Review Decision</h4>
+                                    
+                                    <div class="slds-form-element slds-m-bottom_small">
+                                        <label class="slds-form-element__label" for="actionSelect">Select Decision</label>
+                                        <div class="slds-grid slds-gutters_x-small">
+                                            <div class="slds-col slds-size_1-of-2">
+                                                <button 
+                                                    class={approveButtonClass} 
+                                                    onclick={setDecisionApproved}
+                                                >
+                                                    ✓ Approve
+                                                </button>
+                                            </div>
+                                            <div class="slds-col slds-size_1-of-2">
+                                                <button 
+                                                    class={rejectButtonClass} 
+                                                    onclick={setDecisionRejected}
+                                                >
+                                                    ✕ Reject / Revision
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="slds-form-element slds-m-bottom_medium">
+                                        <lightning-textarea
+                                            label="Reviewer Comments & Feedback"
+                                            placeholder="Enter approval note, adjusted proof details, or rejection reason..."
+                                            value={reviewerComments}
+                                            onchange={handleCommentsChange}
+                                        ></lightning-textarea>
+                                    </div>
+
+                                    <template if:true={selectedDetail.hasAuditTrail}>
+                                        <div class="audit-box slds-m-bottom_medium">
+                                            <p class="slds-text-body_small">
+                                                Last Reviewed by <strong>{selectedDetail.reviewedByName}</strong> on {selectedDetail.formattedReviewedDate}
+                                            </p>
+                                        </div>
+                                    </template>
+
+                                    <p class="slds-text-body_small slds-text-color_weak slds-m-bottom_small">
+                                        Note: Approved verified amounts drive Jan–Mar TDS recalculation automatically (previously Paid months remain untouched; unapproved declarations revert to standard exemptions).
+                                    </p>
+
+                                    <div class="slds-text-align_right">
+                                        <lightning-button
+                                            label="Save & Apply Decision"
+                                            variant="brand"
+                                            icon-name="utility:save"
+                                            onclick={handleSubmitDecision}
+                                            disabled={isSavingDecision}
+                                        ></lightning-button>
+                                    </div>
+                                </div>
+
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <!-- Modal Footer -->
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Close Window" onclick={handleCloseModal}></lightning-button>
+                    </footer>
+
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+        <!-- HR Cut-Off Date Configuration Modal -->
+        <template if:true={isCutoffModalOpen}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open" aria-modal="true">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" title="Close" onclick={handleCloseCutoffModal}>
+                            <lightning-icon icon-name="utility:close" size="small"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium">Adjust Tax Proof Submission Cut-Off (FY {selectedFinancialYear})</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <p class="slds-text-body_regular slds-m-bottom_medium">
+                            By default, proof submission automatically locks after <strong>January 10th</strong> of the Financial Year end year. You can extend or adjust the deadline for HR policy here.
+                        </p>
+                        <lightning-input
+                            type="date"
+                            label="Proof Submission Cut-Off Date"
+                            value={draftCutoffDate}
+                            onchange={handleCutoffDateChange}
+                        ></lightning-input>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Reset to Default (10 Jan)" variant="neutral" onclick={handleResetDefaultCutoff} disabled={isSavingCutoff} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Cancel" onclick={handleCloseCutoffModal} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Save Cut-Off Date" variant="brand" onclick={handleSaveCutoffDate} disabled={isSavingCutoff}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+    </div>
+</template>

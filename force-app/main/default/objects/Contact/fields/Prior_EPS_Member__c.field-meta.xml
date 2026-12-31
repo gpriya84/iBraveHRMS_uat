@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Prior_EPS_Member__c</fullName>
+    <defaultValue>false</defaultValue>
+    <description>Check if the employee held EPS-1995 membership prior to joining or before 01-Sep-2014 (preserves EPS eligibility above statutory wage ceiling).</description>
+    <label>Prior EPS Member (Pre-Sep 2014)</label>
+    <trackFeedHistory>false</trackFeedHistory>
+    <type>Checkbox</type>
+</CustomField>

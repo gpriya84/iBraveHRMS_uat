@@ -67,4 +67,38 @@ private class LeaveBalanceCreationBatchTest {
         System.assertNotEquals(null, batch1);
         System.assertNotEquals(null, batch2);
     }
+
+    @isTest
+    static void testCreateEligibleBalancesForEmployeeMethod() {
+        // Create active Leave Type
+        Leave_Type__c lt = new Leave_Type__c(
+            Leave_Type_Name__c = 'Casual Leave Test',
+            Leave_Code__c = 'CL_TEST',
+            Is_Active__c = true,
+            Default_Allocation__c = 15
+        );
+        insert lt;
+
+        // Retrieve the test user created in setup
+        User emp = [SELECT Id FROM User WHERE Employee_IDs__c = '999999' LIMIT 1];
+
+        Test.startTest();
+        // Test creation path (first run)
+        LeaveBalanceCreationBatch.createEligibleBalancesForEmployee(emp.Id, '2025');
+        
+        // Test duplicate protection path (second run)
+        LeaveBalanceCreationBatch.createEligibleBalancesForEmployee(emp.Id, '2025');
+        Test.stopTest();
+
+        // Verify balance record was created
+        List<Employee_Leave_Balance__c> balances = [
+            SELECT Id, Total_Allocated__c 
+            FROM Employee_Leave_Balance__c 
+            WHERE Employee__c = :emp.Id 
+            AND Leave_Type__c = :lt.Id 
+            AND Year__c = '2025'
+        ];
+        System.assertEquals(1, balances.size(), 'Should create exactly 1 balance record');
+        System.assertEquals(15, balances[0].Total_Allocated__c, 'Allocation should match Default Allocation');
+    }
 }

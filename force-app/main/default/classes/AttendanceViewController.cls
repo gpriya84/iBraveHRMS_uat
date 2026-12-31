@@ -4,7 +4,7 @@
  * @date 2025-10-08
  * @version 4.0 - Added Client Place and Field Work Details support + Enhanced WFH approval status
  */
-public with sharing class AttendanceViewController {
+public without sharing class AttendanceViewController {
 @AuraEnabled(cacheable=false)
 public static Map<String, Object> getEmployeeAttendanceRecords(String employeeId, Integer limitRecords) {
     Map<String, Object> response = new Map<String, Object>();
@@ -854,9 +854,9 @@ private static String getStatusClass(String status) {
         when 'late' {
             return 'status-badge status-late';
         }
-        when 'half day', 'halfday' {
-            return 'status-badge status-half-day';
-        }
+         when 'half day', 'halfday',
+             'half day (1st half)', 
+             'half day (2nd half)'              { return 'status-badge status-half-day'; }
         when 'absent' {
             return 'status-badge status-absent';
         }
@@ -1059,12 +1059,101 @@ public static Map<String, Object> autoCheckOut(String recordId) {
 
     return result;
 }
-    
+
+@AuraEnabled
+public static Map<String, Object> checkWeekendHolidayWorkPermission(Id employeeId, Date checkDate) {
+    Map<String, Object> result = new Map<String, Object>();
+    try {
+        Boolean isWeekend = false;
+        Boolean isHoliday = false;
+        
+        // 1. Check Weekend
+        Datetime dt = DateTime.newInstance(checkDate.year(), checkDate.month(), checkDate.day());
+        String dayOfWeek = dt.format('E'); // Mon, Tue, ..., Sat, Sun
+        if (dayOfWeek == 'Sat' || dayOfWeek == 'Sun') {
+            isWeekend = true;
+        }
+        
+        // 2. Check Holiday
+        List<Holiday__c> holidays = [
+            SELECT Id, Name FROM Holiday__c WHERE Holiday_Date__c = :checkDate LIMIT 1
+        ];
+        if (!holidays.isEmpty()) {
+            isHoliday = true;
+        }
+        
+        Boolean requiresPermission = isWeekend || isHoliday;
+        Boolean hasPermission = false;
+        String permissionStatus = '';
+        
+        if (requiresPermission) {
+            // 3. Check for Pending/Approved Work Request
+            List<Work_from_home_Request__c> requests = [
+                SELECT Id, Status__c, Request_Type__c
+                FROM Work_from_home_Request__c
+                WHERE Employee__c = :employeeId
+                AND Start_Date__c <= :checkDate
+                AND End_Date__c >= :checkDate
+                AND Request_Type__c IN ('Weekend Work', 'Holiday Work')
+                AND Status__c IN ('Pending', 'Approved')
+                LIMIT 1
+            ];
+            
+            if (!requests.isEmpty()) {
+                hasPermission = true;
+                permissionStatus = requests[0].Status__c;
+            }
+        } else {
+            hasPermission = true; // Not a weekend/holiday
+        }
+        
+        result.put('success', true);
+        result.put('isWeekend', isWeekend);
+        result.put('isHoliday', isHoliday);
+        result.put('requiresPermission', requiresPermission);
+        result.put('hasPermission', hasPermission);
+        result.put('permissionStatus', permissionStatus);
+        if (isHoliday) {
+            result.put('holidayName', holidays.isEmpty() ? '' : holidays[0].Name);
+        }
+        
+    } catch (Exception e) {
+        result.put('success', false);
+        result.put('error', e.getMessage());
+    }
+    return result;
+}
+
 @AuraEnabled
 public static Map<String, Object> checkYesterdayAttendance(Id employeeId, Date checkDate) {
     Map<String, Object> result = new Map<String, Object>();
     try {
-        // Only count REAL attendance records (not OD requests)
+
+        // ✅ 1. Check if the date is a company-wide Public Holiday
+        //    Holiday__c stores one record per holiday; query by Holiday_Date__c.
+        //    If your date field has a different API name (e.g. Date__c, Start_Date__c)
+        //    update it below — run the field-inspect script if unsure.
+        List<Holiday__c> holidays = [
+            SELECT Id, Name, Holiday_Date__c
+            FROM Holiday__c
+            WHERE Holiday_Date__c = :checkDate
+            LIMIT 1
+        ];
+
+        if (!holidays.isEmpty()) {
+            // It's a public holiday — never show the OD banner for anyone
+            result.put('success',        true);
+            result.put('hasRecord',      false);
+            result.put('hasLeave',       false);
+            result.put('hasHoliday',     true);          // ← JS checks this flag
+            result.put('hasODSubmitted', false);
+            result.put('holidayName',    holidays[0].Name);
+            System.debug('✅ Previous day is a public holiday: ' + holidays[0].Name
+                + ' (' + checkDate + ') — OD banner suppressed for all employees.');
+            return result;
+        }
+
+        // ✅ 2. Only count REAL attendance records (not OD requests)
         List<Employee_Attendance__c> records = [
             SELECT Id FROM Employee_Attendance__c
             WHERE Employee_Name__c = :employeeId
@@ -1073,6 +1162,7 @@ public static Map<String, Object> checkYesterdayAttendance(Id employeeId, Date c
             LIMIT 1
         ];
 
+        // ✅ 3. Check if approved/pending leave covers this date
         List<Leave_Request__c> leaves = [
             SELECT Id FROM Leave_Request__c
             WHERE Employee__c = :employeeId
@@ -1082,7 +1172,7 @@ public static Map<String, Object> checkYesterdayAttendance(Id employeeId, Date c
             LIMIT 1
         ];
 
-        // OD already submitted — banner should hide
+        // ✅ 4. OD already submitted — banner should hide
         List<Employee_Attendance__c> odRecords = [
             SELECT Id FROM Employee_Attendance__c
             WHERE Employee_Name__c = :employeeId
@@ -1091,15 +1181,16 @@ public static Map<String, Object> checkYesterdayAttendance(Id employeeId, Date c
             LIMIT 1
         ];
 
-        result.put('success', true);
-        result.put('hasRecord', !records.isEmpty());
-        result.put('hasLeave', !leaves.isEmpty());
-        result.put('hasHoliday', false);
+        result.put('success',        true);
+        result.put('hasRecord',      !records.isEmpty());
+        result.put('hasLeave',       !leaves.isEmpty());
+        result.put('hasHoliday',     false);
         result.put('hasODSubmitted', !odRecords.isEmpty());
 
     } catch (Exception e) {
+        System.debug('❌ Error in checkYesterdayAttendance: ' + e.getMessage());
         result.put('success', false);
-        result.put('error', e.getMessage());
+        result.put('error',   e.getMessage());
     }
     return result;
 }

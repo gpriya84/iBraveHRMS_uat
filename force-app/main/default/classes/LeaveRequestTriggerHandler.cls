@@ -1,5 +1,14 @@
 public without sharing class LeaveRequestTriggerHandler {
 
+    // Prevent duplicate processing of the same status transition in a single transaction
+    @TestVisible
+    private static Set<String> processedTransitions = new Set<String>();
+
+    @TestVisible
+    public static void resetProcessedTransitions() {
+        processedTransitions.clear();
+    }
+
     // ==================== AFTER UPDATE ====================
 
     public static void handleAfterUpdate(
@@ -10,11 +19,17 @@ public without sharing class LeaveRequestTriggerHandler {
             Leave_Request__c oldReq = oldMap.get(newReq.Id);
 
             if (newReq.Status__c != oldReq.Status__c) {
-                LeaveRequestController.updateLeaveBalance(
-                    newReq.Id,
-                    newReq.Status__c,
-                    oldReq.Status__c
-                );
+                String transitionKey = newReq.Id + '_' + oldReq.Status__c + '_' + newReq.Status__c;
+                if (!processedTransitions.contains(transitionKey)) {
+                    processedTransitions.add(transitionKey);
+                    LeaveRequestController.updateLeaveBalance(
+                        newReq.Id,
+                        newReq.Status__c,
+                        oldReq.Status__c
+                    );
+                } else {
+                    System.debug('⚠️ LeaveRequestTriggerHandler: Skipping duplicate transition for ' + transitionKey);
+                }
             }
         }
     }

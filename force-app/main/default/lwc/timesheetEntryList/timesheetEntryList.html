@@ -31,8 +31,24 @@
                             <span class={entry.approvalStatusClass}>{entry.approvalStatus}</span>
                         </td>
                         <td>
-                            <lightning-button-icon icon-name="utility:edit" alternative-text="Edit" onclick={editEntry} data-id={entry.id}></lightning-button-icon>
-                            <lightning-button-icon icon-name="utility:delete" alternative-text="Delete" onclick={deleteEntry} data-id={entry.id}></lightning-button-icon>
+                            <span class={entry.actionsGroupClass} title={entry.lockedTooltip}>
+                                <lightning-button-icon
+                                    icon-name="utility:edit"
+                                    alternative-text="Edit"
+                                    title={entry.editTitle}
+                                    disabled={entry.isLocked}
+                                    onclick={editEntry}
+                                    data-id={entry.id}>
+                                </lightning-button-icon>
+                                <lightning-button-icon
+                                    icon-name="utility:delete"
+                                    alternative-text="Delete"
+                                    title={entry.deleteTitle}
+                                    disabled={entry.isLocked}
+                                    onclick={deleteEntry}
+                                    data-id={entry.id}>
+                                </lightning-button-icon>
+                            </span>
                         </td>
                     </tr>
                 </template>

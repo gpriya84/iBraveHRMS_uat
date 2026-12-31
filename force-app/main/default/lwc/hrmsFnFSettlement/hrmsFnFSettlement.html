@@ -1,0 +1,391 @@
+<template>
+    <div class="slds-p-around_small fnf-container">
+        <!-- Header Bar -->
+        <div class="slds-grid slds-grid_vertical-align-center slds-m-bottom_medium slds-p-around_small fnf-header-box">
+            <div class="slds-col">
+                <h2 class="slds-text-heading_medium slds-font-weight_bold">
+                    <lightning-icon icon-name="standard:contract_line_outcome" size="small" class="slds-m-right_x-small"></lightning-icon>
+                    Full &amp; Final (F&amp;F) Exit Settlement Engine
+                </h2>
+                <p class="slds-text-body_small slds-text-color_weak">
+                    90-Day Notice Shortfall &amp; Clause 12.1 Set-Off &bull; Earned Leave Encashment (EL Only, Max 45 Days after 1 Yr) &bull; Final Month Held Salary &amp; Loan Settlement
+                </p>
+            </div>
+            <div class="slds-col slds-no-flex slds-grid slds-gutters_x-small">
+                <div class="slds-col">
+                    <lightning-button-icon icon-name="utility:refresh" alternative-text="Refresh" onclick={loadWorkspace}></lightning-button-icon>
+                </div>
+                <div class="slds-col">
+                    <lightning-button label="Initiate F&amp;F Settlement" icon-name="utility:add" variant="brand" onclick={handleOpenNewModal}></lightning-button>
+                </div>
+            </div>
+        </div>
+
+        <template if:true={isLoading}>
+            <div class="slds-p-around_large slds-text-align_center">
+                <lightning-spinner alternative-text="Loading F&amp;F Settlements..." size="medium"></lightning-spinner>
+            </div>
+        </template>
+
+        <template if:false={isLoading}>
+            <!-- KPI Cards -->
+            <div class="slds-grid slds-wrap slds-gutters_small slds-m-bottom_medium">
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-amber">
+                        <div class="kpi-label">Pending Exits (Unsettled)</div>
+                        <div class="kpi-value">{pendingExitCount}</div>
+                        <div class="kpi-sub">Employees with Exit Date set</div>
+                    </div>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-blue">
+                        <div class="kpi-label">In Progress (Draft / Approved)</div>
+                        <div class="kpi-value">{inProgressCount}</div>
+                        <div class="kpi-sub">{draftCount} Draft &bull; {approvedCount} Approved</div>
+                    </div>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-green">
+                        <div class="kpi-label">Completed Settlements</div>
+                        <div class="kpi-value">{paidCount} Paid</div>
+                        <div class="kpi-sub">Finalized &amp; Loans Closed</div>
+                    </div>
+                </div>
+                <div class="slds-col slds-size_1-of-2 slds-large-size_3-of-12">
+                    <div class="kpi-card kpi-slate">
+                        <div class="kpi-label">Total Net Paid Out</div>
+                        <div class="kpi-value">₹{formattedTotalPaid}</div>
+                        <div class="kpi-sub">Cumulative F&amp;F Disbursed</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Action Alert for Exiting Employees without F&F -->
+            <template if:true={hasPendingExits}>
+                <div class="slds-box pending-exit-banner slds-m-bottom_medium">
+                    <div class="slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-spread">
+                        <div>
+                            <strong>Exiting Employee(s) Ready for F&amp;F:</strong>
+                            <template for:each={pendingExitEmployees} for:item="pe">
+                                <lightning-button
+                                    key={pe.contactId}
+                                    label={pe.quickBtnLabel}
+                                    variant="neutral"
+                                    size="small"
+                                    data-id={pe.contactId}
+                                    onclick={handleQuickInitiateExit}
+                                    class="slds-m-left_x-small slds-m-vertical_xxx-small">
+                                </lightning-button>
+                            </template>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+            <!-- Settlements Table -->
+            <template if:true={hasSettlements}>
+                <div class="slds-box slds-p-around_none table-scroll-box">
+                    <table class="slds-table slds-table_bordered slds-table_cell-buffer slds-no-row-hover">
+                        <thead>
+                            <tr>
+                                <th>Settlement #</th>
+                                <th>Employee</th>
+                                <th>Exit Date (LWD)</th>
+                                <th>Notice Shortfall</th>
+                                <th class="slds-text-align_right">Earnings (A)</th>
+                                <th class="slds-text-align_right">Recoveries (B)</th>
+                                <th class="slds-text-align_right">Net Settlement</th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template for:each={settlements} for:item="s">
+                                <tr key={s.id}>
+                                    <td><strong>{s.name}</strong></td>
+                                    <td>
+                                        <div class="slds-font-weight_bold">{s.employeeName}</div>
+                                        <div class="slds-text-body_small slds-text-color_weak">{s.empCode} &bull; {s.department}</div>
+                                    </td>
+                                    <td>{s.exitDateDisplay}</td>
+                                    <td>
+                                        <strong>{s.noticeShortfallDays} days</strong>
+                                        <div class="slds-text-body_small slds-text-color_weak">Served {s.noticeServedDays} / {s.noticeRequiredDays}</div>
+                                    </td>
+                                    <td class="slds-text-align_right">₹{s.earningsFormatted}</td>
+                                    <td class="slds-text-align_right text-rec">(-) ₹{s.recoveriesFormatted}</td>
+                                    <td class="slds-text-align_right">
+                                        <strong class={s.netCss}>{s.netPrefix}₹{s.netAbsFormatted}</strong>
+                                        <div class="slds-text-body_small slds-text-color_weak">{s.netTag}</div>
+                                    </td>
+                                    <td><span class={s.statusBadgeCss}>{s.status}</span></td>
+                                    <td>
+                                        <div class="slds-button-group" role="group">
+                                            <lightning-button label={s.editBtnLabel} size="small" variant="neutral" data-id={s.id} onclick={handleEditSettlement}></lightning-button>
+                                            <template if:true={s.isDraft}>
+                                                <lightning-button label="Approve" size="small" variant="brand-outline" data-id={s.id} onclick={handleApproveRow}></lightning-button>
+                                            </template>
+                                            <template if:true={s.canMarkPaid}>
+                                                <lightning-button label="Mark Paid" size="small" variant="success" data-id={s.id} onclick={handleMarkPaidRow}></lightning-button>
+                                            </template>
+                                            <lightning-button label="PDF" icon-name="utility:download" size="small" variant="neutral" data-id={s.id} onclick={handleDownloadPDF}></lightning-button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </template>
+
+            <template if:false={hasSettlements}>
+                <div class="slds-box slds-theme_shade slds-text-align_center slds-p-around_large">
+                    <p class="slds-text-heading_small">No Full &amp; Final Settlements Recorded Yet</p>
+                    <p class="slds-text-body_small slds-text-color_weak slds-m-top_xx-small">
+                        Click <strong>Initiate F&amp;F Settlement</strong> above to calculate an exiting employee's notice shortfall, EL encashment, held salary, and loan recovery.
+                    </p>
+                </div>
+            </template>
+        </template>
+
+        <!-- F&F Worksheet Modal -->
+        <template if:true={showWorksheetModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open slds-modal_large">
+                <div class="slds-modal__container fnf-modal-container">
+                    <header class="slds-modal__header slds-theme_info">
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse" onclick={handleCloseModal}>
+                            <lightning-icon icon-name="utility:close" size="small" variant="inverse"></lightning-icon>
+                        </button>
+                        <h2 class="slds-text-heading_medium">Full &amp; Final (F&amp;F) Settlement Worksheet</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium fnf-modal-content">
+                        <!-- Top Controls Row -->
+                        <div class="slds-box slds-theme_shade slds-m-bottom_medium">
+                            <div class="slds-grid slds-wrap slds-gutters_small slds-grid_vertical-align-end">
+                                <div class="slds-col slds-size_1-of-1 slds-large-size_4-of-12">
+                                    <lightning-combobox
+                                        label="Employee"
+                                        value={form.employeeId}
+                                        options={employeeComboboxOptions}
+                                        onchange={handleEmpChange}
+                                        disabled={isEditingExisting}
+                                        required>
+                                    </lightning-combobox>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-large-size_2-of-12">
+                                    <lightning-input type="date" label="Resignation Date" value={form.resignationDate} onchange={handleResignDateChange} disabled={isReadOnlyPaid}></lightning-input>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-large-size_2-of-12">
+                                    <lightning-input type="date" label="Exit Date (LWD)" value={form.exitDate} onchange={handleExitDateChange} disabled={isReadOnlyPaid} required></lightning-input>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-large-size_2-of-12">
+                                    <lightning-combobox
+                                        label="Daily Rate Basis"
+                                        value={form.dailyRateBasis}
+                                        options={rateBasisOptions}
+                                        onchange={handleRateBasisChange}
+                                        disabled={isReadOnlyPaid}>
+                                    </lightning-combobox>
+                                </div>
+                                <div class="slds-col slds-size_1-of-2 slds-large-size_2-of-12">
+                                    <lightning-button label="Recalculate" icon-name="utility:sync" variant="neutral" onclick={handleRecalculate} disabled={isRecalcDisabled}></lightning-button>
+                                </div>
+                            </div>
+
+                            <template if:true={form.employeeId}>
+                                <div class="slds-m-top_small slds-text-body_small policy-strip">
+                                    <span>Gross: <strong>₹{formattedFormGross}/mo</strong> &bull; Basic: <strong>₹{formattedFormBasic}/mo</strong> &bull; Daily Rate ({form.dailyRateBasis}): <strong>₹{formattedDailyRate}/day</strong></span>
+                                    <template if:true={form.serviceDurationLabel}>
+                                        <span> &bull; Service Tenure: <strong>{form.serviceDurationLabel}</strong></span>
+                                    </template>
+                                    <template if:true={form.elEligible}>
+                                        <span class="slds-badge slds-theme_success slds-m-left_x-small">EL Encashment Eligible (&ge;1 Yr, Max 45d)</span>
+                                    </template>
+                                    <template if:false={form.elEligible}>
+                                        <span class="slds-badge slds-badge_lightest slds-m-left_x-small">EL Ineligible (&lt;1 Yr Service)</span>
+                                    </template>
+                                    <template if:true={form.gratuityEligible}>
+                                        <span class="slds-badge slds-theme_success slds-m-left_xx-small">Gratuity Eligible (&ge;5 Yrs)</span>
+                                    </template>
+                                </div>
+                            </template>
+                        </div>
+
+                        <!-- Two Column Breakdown -->
+                        <div class="slds-grid slds-wrap slds-gutters_medium">
+                            <!-- Left Column: Earnings -->
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_6-of-12">
+                                <div class="panel-box panel-earnings">
+                                    <h3 class="panel-title">A. Settlement Earnings (Payable)</h3>
+
+                                    <lightning-input
+                                        type="number" step="0.01"
+                                        label={heldSalaryLabel}
+                                        value={form.heldSalaryAmount}
+                                        data-field="heldSalaryAmount"
+                                        onchange={handleNumFieldChange}
+                                        disabled={isReadOnlyPaid}
+                                        class="slds-m-bottom_small">
+                                    </lightning-input>
+
+                                    <div class="slds-grid slds-gutters_x-small slds-m-bottom_small">
+                                        <div class="slds-col slds-size_5-of-12">
+                                            <lightning-input
+                                                type="number" step="0.5" min="0" max="45"
+                                                label={elDaysLabel}
+                                                value={form.elEncashDays}
+                                                onchange={handleElDaysChange}
+                                                disabled={isReadOnlyPaid}>
+                                            </lightning-input>
+                                        </div>
+                                        <div class="slds-col slds-size_7-of-12">
+                                            <lightning-input
+                                                type="number" step="0.01" min="0"
+                                                label="EL Encashment Amount (₹)"
+                                                value={form.elEncashmentAmount}
+                                                data-field="elEncashmentAmount"
+                                                onchange={handleNumFieldChange}
+                                                disabled={isReadOnlyPaid}>
+                                            </lightning-input>
+                                        </div>
+                                    </div>
+
+                                    <div class="slds-grid slds-gutters_x-small slds-m-bottom_small">
+                                        <div class="slds-col slds-size_4-of-12">
+                                            <lightning-input
+                                                type="number" min="0"
+                                                label="Gratuity Yrs"
+                                                value={form.gratuityYears}
+                                                data-field="gratuityYears"
+                                                onchange={handleIntFieldChange}
+                                                disabled={isReadOnlyPaid}>
+                                            </lightning-input>
+                                        </div>
+                                        <div class="slds-col slds-size_8-of-12">
+                                            <lightning-input
+                                                type="number" step="0.01" min="0"
+                                                label="Statutory Gratuity (₹)"
+                                                value={form.gratuityAmount}
+                                                data-field="gratuityAmount"
+                                                onchange={handleNumFieldChange}
+                                                disabled={isReadOnlyPaid}>
+                                            </lightning-input>
+                                        </div>
+                                    </div>
+
+                                    <lightning-input
+                                        type="number" step="0.01" min="0"
+                                        label="Other Payables / Bonus / Reimbursements (₹)"
+                                        value={form.otherPayablesAmount}
+                                        data-field="otherPayablesAmount"
+                                        onchange={handleNumFieldChange}
+                                        disabled={isReadOnlyPaid}>
+                                    </lightning-input>
+
+                                    <div class="panel-total total-earn">
+                                        Total Gross Earnings (A): <strong>₹{formattedCalcEarnings}</strong>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Right Column: Recoveries / Set-Offs (Clause 12.1) -->
+                            <div class="slds-col slds-size_1-of-1 slds-large-size_6-of-12">
+                                <div class="panel-box panel-recoveries">
+                                    <h3 class="panel-title">B. Set-Offs &amp; Recoveries (Clause 12.1)</h3>
+
+                                    <div class="slds-grid slds-gutters_x-small slds-m-bottom_small">
+                                        <div class="slds-col slds-size_3-of-12">
+                                            <lightning-input type="number" min="0" label="Req. Days" value={form.noticeRequiredDays} onchange={handleNoticeDaysChange} data-field="noticeRequiredDays" disabled={isReadOnlyPaid}></lightning-input>
+                                        </div>
+                                        <div class="slds-col slds-size_3-of-12">
+                                            <lightning-input type="number" min="0" label="Served" value={form.noticeServedDays} onchange={handleNoticeDaysChange} data-field="noticeServedDays" disabled={isReadOnlyPaid}></lightning-input>
+                                        </div>
+                                        <div class="slds-col slds-size_3-of-12">
+                                            <lightning-input type="number" min="0" label="Waived" value={form.noticeWaivedDays} onchange={handleNoticeDaysChange} data-field="noticeWaivedDays" disabled={isReadOnlyPaid}></lightning-input>
+                                        </div>
+                                        <div class="slds-col slds-size_3-of-12">
+                                            <lightning-input type="number" label="Shortfall" value={form.noticeShortfallDays} disabled></lightning-input>
+                                        </div>
+                                    </div>
+
+                                    <lightning-input
+                                        type="number" step="0.01" min="0"
+                                        label="Notice Shortfall Recovery Amount (₹)"
+                                        value={form.noticeRecoveryAmount}
+                                        data-field="noticeRecoveryAmount"
+                                        onchange={handleNumFieldChange}
+                                        disabled={isReadOnlyPaid}
+                                        class="slds-m-bottom_small">
+                                    </lightning-input>
+
+                                    <lightning-input
+                                        type="number" step="0.01" min="0"
+                                        label={loanRecoveryLabel}
+                                        value={form.loanRecoveryAmount}
+                                        data-field="loanRecoveryAmount"
+                                        onchange={handleNumFieldChange}
+                                        disabled={isReadOnlyPaid}
+                                        class="slds-m-bottom_small">
+                                    </lightning-input>
+
+                                    <div class="slds-grid slds-gutters_x-small">
+                                        <div class="slds-col slds-size_6-of-12">
+                                            <lightning-input
+                                                type="number" step="0.01" min="0"
+                                                label="Asset / Damage Recovery (₹)"
+                                                value={form.assetRecoveryAmount}
+                                                data-field="assetRecoveryAmount"
+                                                onchange={handleNumFieldChange}
+                                                disabled={isReadOnlyPaid}>
+                                            </lightning-input>
+                                        </div>
+                                        <div class="slds-col slds-size_6-of-12">
+                                            <lightning-input
+                                                type="number" step="0.01" min="0"
+                                                label="F&amp;F TDS Deduction (₹)"
+                                                value={form.tdsAmount}
+                                                data-field="tdsAmount"
+                                                onchange={handleNumFieldChange}
+                                                disabled={isReadOnlyPaid}>
+                                            </lightning-input>
+                                        </div>
+                                    </div>
+
+                                    <div class="panel-total total-rec">
+                                        Total Recoveries / Set-Offs (B): <strong>(-) ₹{formattedCalcRecoveries}</strong>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Remarks & Net Box -->
+                        <div class="slds-m-top_medium">
+                            <lightning-textarea
+                                label="Settlement Notes / Clearance Remarks"
+                                value={form.remarks}
+                                onchange={handleRemarksChange}
+                                disabled={isReadOnlyPaid}
+                                placeholder="e.g. Laptop & ID card returned; 30 days notice waived by Management; Final Month salary settled in F&F.">
+                            </lightning-textarea>
+                        </div>
+
+                        <div class={netBannerClass}>
+                            <div>
+                                <div class="net-banner-title">{netBannerTitle}</div>
+                                <div class="net-banner-sub">Formula: Total Earnings (₹{formattedCalcEarnings}) &minus; Total Set-Offs (₹{formattedCalcRecoveries})</div>
+                            </div>
+                            <div class="net-banner-amount">₹{formattedCalcNetAbs}</div>
+                        </div>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={handleCloseModal} class="slds-m-right_x-small"></lightning-button>
+                        <template if:false={isReadOnlyPaid}>
+                            <lightning-button label="Save Draft" variant="brand" onclick={handleSaveDraft} disabled={isSaveDisabled}></lightning-button>
+                        </template>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+    </div>
+</template>

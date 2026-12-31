@@ -1,0 +1,152 @@
+<template>
+    <div class="slds-p-around_medium">
+        <div class="slds-grid slds-grid_vertical-align-center slds-m-bottom_medium">
+            <div class="slds-col">
+                <h2 class="slds-text-heading_medium">Employee Bank Account Approvals &amp; Payroll Accounts</h2>
+                <p class="slds-text-body_small slds-text-color_weak">
+                    Verify employee bank account updates (e.g., Onboarding personal account &rarr; Corporate HDFC salary account) and activate Primary Payroll disbursement accounts.
+                </p>
+            </div>
+            <div class="slds-col slds-no-flex">
+                <lightning-button label="Refresh" icon-name="utility:refresh" onclick={loadWorkspace}></lightning-button>
+            </div>
+        </div>
+
+        <div class="kpi-grid slds-m-bottom_medium">
+            <div class="kpi-card pending">
+                <span class="kpi-lbl">Pending Verification</span>
+                <span class="kpi-val">{workspace.pendingCount}</span>
+            </div>
+            <div class="kpi-card active">
+                <span class="kpi-lbl">Active Primary Accounts</span>
+                <span class="kpi-val">{workspace.activeCount}</span>
+            </div>
+            <div class="kpi-card total">
+                <span class="kpi-lbl">Total Bank Records</span>
+                <span class="kpi-val">{workspace.totalCount}</span>
+            </div>
+        </div>
+
+        <div class="slds-grid slds-gutters slds-m-bottom_medium">
+            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12">
+                <lightning-combobox
+                    label="Filter Status"
+                    value={statusFilter}
+                    options={statusOptions}
+                    onchange={handleStatusChange}>
+                </lightning-combobox>
+            </div>
+            <div class="slds-col slds-size_1-of-1 slds-medium-size_5-of-12">
+                <lightning-input
+                    type="search"
+                    label="Search Employee / ID / Bank / IFSC"
+                    value={searchKey}
+                    onchange={handleSearchChange}>
+                </lightning-input>
+            </div>
+        </div>
+
+        <template if:true={isLoading}>
+            <lightning-spinner alternative-text="Loading..." size="medium"></lightning-spinner>
+        </template>
+
+        <template if:true={hasRecords}>
+            <div class="table-wrap">
+                <table class="slds-table slds-table_cell-buffer slds-table_bordered">
+                    <thead>
+                        <tr>
+                            <th>Employee</th>
+                            <th>Bank &amp; Branch</th>
+                            <th>Account Number</th>
+                            <th>IFSC</th>
+                            <th>Status</th>
+                            <th>Proofs</th>
+                            <th>Remarks</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <template for:each={rows} for:item="r">
+                            <tr key={r.id}>
+                                <td>
+                                    <div class="slds-text-title_bold">{r.employeeName}</div>
+                                    <div class="slds-text-body_small slds-text-color_weak">{r.employeeCode} &bull; {r.department}</div>
+                                </td>
+                                <td>
+                                    <div>{r.bankName}</div>
+                                    <div class="slds-text-body_small slds-text-color_weak">{r.branchName} ({r.accountType})</div>
+                                </td>
+                                <td><code>{r.accountNumber}</code></td>
+                                <td>{r.ifscCode}</td>
+                                <td><span class={r.badgeClass}>{r.statusLabel}</span></td>
+                                <td>
+                                    <template for:each={r.proofFiles} for:item="pf">
+                                        <div key={pf.contentDocumentId}>
+                                            <button
+                                                type="button"
+                                                class="proof-link-btn"
+                                                data-doc-id={pf.contentDocumentId}
+                                                onclick={handlePreviewProof}>
+                                                <lightning-icon icon-name="utility:preview" size="xx-small" class="slds-m-right_xx-small"></lightning-icon>
+                                                {pf.title}
+                                            </button>
+                                        </div>
+                                    </template>
+                                </td>
+                                <td class="wrap-cell">{r.remarks}</td>
+                                <td>
+                                    <template if:true={r.canApprove}>
+                                        <lightning-button
+                                            label="Approve &amp; Set Primary"
+                                            variant="success"
+                                            data-id={r.id}
+                                            onclick={handleApprove}
+                                            class="slds-m-right_x-small">
+                                        </lightning-button>
+                                    </template>
+                                    <template if:true={r.canReject}>
+                                        <lightning-button
+                                            label="Reject"
+                                            variant="destructive"
+                                            data-id={r.id}
+                                            onclick={handleOpenReject}>
+                                        </lightning-button>
+                                    </template>
+                                </td>
+                            </tr>
+                        </template>
+                    </tbody>
+                </table>
+            </div>
+        </template>
+
+        <template if:false={hasRecords}>
+            <div class="slds-box slds-theme_shade slds-text-align_center">
+                No bank records match the selected filter.
+            </div>
+        </template>
+
+        <template if:true={showRejectModal}>
+            <section role="dialog" tabindex="-1" class="slds-modal slds-fade-in-open">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <h2 class="slds-modal__title">Reject Bank Account Request</h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <lightning-textarea
+                            label="Rejection Remarks (Required)"
+                            value={rejectRemarks}
+                            onchange={handleRejectRemarks}
+                            required>
+                        </lightning-textarea>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={handleCloseReject} class="slds-m-right_x-small"></lightning-button>
+                        <lightning-button label="Confirm Reject" variant="destructive" onclick={handleConfirmReject}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+    </div>
+</template>

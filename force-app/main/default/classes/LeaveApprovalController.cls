@@ -36,6 +36,8 @@ global without sharing class LeaveApprovalController {
             errorMessage = 'Invalid or expired leave request.';
         }
     }
+
+
     
     private void loadLeaveRequest() {
         try {
@@ -151,7 +153,7 @@ global without sharing class LeaveApprovalController {
             // Set email vars before clearing leaveRequest
             managerComments = rejectionReason;
             sendConfirmationEmail('Rejected');
-            
+
             showSuccess  = true;
             actionTaken  = 'Rejected';
             leaveRequest = null;

@@ -278,8 +278,7 @@ public class TimesheetApprovalControllerTest {
 
     @IsTest
     static void testRejectTimesheet() {
-
-        // Reset sheet
+        // ... (existing code remains)
         Timesheet__c ts = [SELECT Id FROM Timesheet__c LIMIT 1];
         ts.Approval_Status__c = 'Submitted';
         ts.Approval_Token__c = 'REJECT_TOKEN';
@@ -287,26 +286,238 @@ public class TimesheetApprovalControllerTest {
         update ts;
 
         User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
-
         Test.setCurrentPage(Page.TimesheetApprovalPage);
         ApexPages.currentPage().getParameters().put('token', 'REJECT_TOKEN');
 
         System.runAs(manager) {
-
             TimesheetApprovalController ctrl = new TimesheetApprovalController();
             ctrl.comments = 'Fix hours';
-
             Test.startTest();
             ctrl.rejectTimesheet();
             Test.stopTest();
-
-            Timesheet__c updated = [
-                SELECT Approval_Status__c
-                FROM Timesheet__c
-                LIMIT 1
-            ];
-
+            Timesheet__c updated = [SELECT Approval_Status__c FROM Timesheet__c LIMIT 1];
             System.assertEquals('Rejected', updated.Approval_Status__c);
+        }
+    }
+
+    @IsTest
+    static void testWHApprovalControllerFlow() {
+        TimesheetEntry__c te = [SELECT Id FROM TimesheetEntry__c LIMIT 1];
+        te.Approval_Token_WH__c = 'WH_TOKEN';
+        te.Token_Expiry_WH__c = DateTime.now().addDays(1);
+        te.Approval_Status__c = 'WH Entry - Requested';
+        update te;
+
+        User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'WH_TOKEN');
+
+        System.runAs(manager) {
+            TimesheetApprovalController ctrl = new TimesheetApprovalController();
+            System.assertEquals(true, ctrl.isWHEntry);
+            System.assertNotEquals(0, ctrl.paginatedEntries.size());
+            
+            Test.startTest();
+            ctrl.approveTimesheet();
+            Test.stopTest();
+
+            TimesheetEntry__c updated = [SELECT Approval_Status__c FROM TimesheetEntry__c WHERE Id = :te.Id];
+            System.assertEquals('WH Entry - Approved', updated.Approval_Status__c);
+        }
+    }
+
+    @IsTest
+    static void testPrevNextPagination() {
+        Timesheet__c ts = [SELECT Id FROM Timesheet__c LIMIT 1];
+        List<TimesheetEntry__c> entries = new List<TimesheetEntry__c>{
+            new TimesheetEntry__c(Timesheet__c = ts.Id, Date__c = Date.today().addDays(-1), Total_Hours__c = 1, Approval_Token_WH__c = 'PAGINATION_TOKEN', Token_Expiry_WH__c = DateTime.now().addDays(1), Approval_Status__c = 'WH Entry - Requested'),
+            new TimesheetEntry__c(Timesheet__c = ts.Id, Date__c = Date.today().addDays(-2), Total_Hours__c = 1, Approval_Token_WH__c = 'PAGINATION_TOKEN', Token_Expiry_WH__c = DateTime.now().addDays(1), Approval_Status__c = 'WH Entry - Requested')
+        };
+        insert entries;
+
+        User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'PAGINATION_TOKEN');
+
+        System.runAs(manager) {
+            TimesheetApprovalController ctrl = new TimesheetApprovalController();
+            ctrl.pageSize = 1; // Force multiple pages
+            ctrl.refreshPaginatedEntries();
+            
+            ctrl.nextPage();
+            System.assertNotEquals(1, ctrl.pageNumber);
+            
+            ctrl.previousPage();
+            System.assertEquals(1, ctrl.pageNumber);
+            
+            System.assertNotEquals(null, ctrl.getEndRecord());
+        }
+    }
+
+    @IsTest
+    static void testTokenScenarios() {
+        User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        
+        System.runAs(manager) {
+            // Missing token
+            TimesheetApprovalController ctrl1 = new TimesheetApprovalController();
+            System.assertEquals(true, ctrl1.showMessage);
+
+            // Invalid token
+            ApexPages.currentPage().getParameters().put('token', 'INVALID');
+            TimesheetApprovalController ctrl2 = new TimesheetApprovalController();
+            System.assertEquals(true, ctrl2.showMessage);
+        }
+    }
+
+    @IsTest
+    static void testPartialSelectionProcess() {
+        Timesheet__c ts = [SELECT Id FROM Timesheet__c LIMIT 1];
+        List<TimesheetEntry__c> entries = new List<TimesheetEntry__c>{
+            new TimesheetEntry__c(Timesheet__c = ts.Id, Total_Hours__c = 5, Date__c = Date.today().addDays(-1), Approval_Status__c = 'Submitted', Billing_Status__c = 'Billable'),
+            new TimesheetEntry__c(Timesheet__c = ts.Id, Total_Hours__c = 3, Date__c = Date.today().addDays(-2), Approval_Status__c = 'Submitted', Billing_Status__c = 'Shadow')
+        };
+        insert entries;
+        
+        ts.Approval_Token__c = 'PARTIAL_TOKEN';
+        ts.Token_Expiry__c = DateTime.now().addDays(1);
+        ts.Approval_Status__c = 'Submitted';
+        update ts;
+
+        User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'PARTIAL_TOKEN');
+
+        System.runAs(manager) {
+            TimesheetApprovalController ctrl = new TimesheetApprovalController();
+            
+            // wrapperEntries is sorted by Date__c
+            // wrapperEntries[0] = entries[1] (earlier date)
+            // wrapperEntries[1] = entries[0] (later date)
+            ctrl.wrapperEntries[0].selected = true; // entries[1] -> Approved
+            ctrl.wrapperEntries[1].selected = false; // entries[0] -> Rejected
+            
+            ctrl.approveTimesheet();
+            
+            TimesheetEntry__c eDenied = [SELECT Approval_Status__c FROM TimesheetEntry__c WHERE Id = :entries[0].Id];
+            TimesheetEntry__c eApproved = [SELECT Approval_Status__c FROM TimesheetEntry__c WHERE Id = :entries[1].Id];
+            
+            System.assertEquals('Rejected', eDenied.Approval_Status__c);
+            System.assertEquals('Approved', eApproved.Approval_Status__c);
+        }
+    }
+
+    @IsTest
+    static void testRejectionBatch() {
+        Timesheet__c ts = [SELECT Id FROM Timesheet__c LIMIT 1];
+        insert new TimesheetEntry__c(Timesheet__c = ts.Id, Date__c = Date.today().addDays(-3), Total_Hours__c = 8, Approval_Status__c = 'Submitted');
+        
+        ts.Approval_Token__c = 'REJECT_TOKEN';
+        ts.Token_Expiry__c = DateTime.now().addDays(1);
+        ts.Approval_Status__c = 'Submitted';
+        update ts;
+
+        User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'REJECT_TOKEN');
+
+        System.runAs(manager) {
+            TimesheetApprovalController ctrl = new TimesheetApprovalController();
+            ctrl.comments = 'Needs more detail';
+            ctrl.rejectTimesheet();
+            
+            Timesheet__c updatedTs = [SELECT Approval_Status__c FROM Timesheet__c WHERE Id = :ts.Id];
+            System.assertEquals('Rejected', updatedTs.Approval_Status__c);
+        }
+    }
+
+    @IsTest
+    static void testBulkSelection() {
+        TimesheetEntry__c te = [SELECT Id, Approval_Token_WH__c FROM TimesheetEntry__c LIMIT 1];
+        te.Approval_Token_WH__c = 'BULK_TOKEN';
+        te.Token_Expiry_WH__c = DateTime.now().addDays(1);
+        te.Approval_Status__c = 'WH Entry - Requested';
+        update te;
+
+        User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'BULK_TOKEN');
+
+        System.runAs(manager) {
+            TimesheetApprovalController ctrl = new TimesheetApprovalController();
+            ctrl.allSelected = true;
+            ctrl.toggleSelectAll();
+            System.assertEquals(true, ctrl.allSelected);
+            
+            ctrl.allSelected = false;
+            ctrl.toggleSelectAll();
+            System.assertEquals(false, ctrl.allSelected);
+        }
+    }
+
+    @IsTest
+    static void testUnauthorizedAccess() {
+        Timesheet__c ts = [SELECT Id FROM Timesheet__c LIMIT 1];
+        ts.Manager__c = null; // Unassigned
+        ts.Approval_Token__c = 'UNAUTH_TOKEN';
+        ts.Token_Expiry__c = DateTime.now().addDays(1);
+        update ts;
+
+        User otherUser = [SELECT Id FROM User WHERE LastName = 'Employee' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'UNAUTH_TOKEN');
+
+        System.runAs(otherUser) {
+            TimesheetApprovalController ctrl = new TimesheetApprovalController();
+            ctrl.approveTimesheet();
+            System.assertEquals(true, ctrl.showMessage);
+        }
+    }
+
+    @IsTest
+    static void testExpiredLink() {
+        Timesheet__c ts = [SELECT Id FROM Timesheet__c LIMIT 1];
+        ts.Approval_Token__c = 'EXPIRED_TOKEN';
+        ts.Token_Expiry__c = DateTime.now().addDays(-1);
+        update ts;
+
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'EXPIRED_TOKEN');
+
+        TimesheetApprovalController ctrl = new TimesheetApprovalController();
+        System.assert(ctrl.message.contains('expired'), 'Message should indicate expiration: ' + ctrl.message);
+    }
+
+    @IsTest
+    static void testWHMetricsInit() {
+        TimesheetEntry__c te = [SELECT Id FROM TimesheetEntry__c LIMIT 1];
+        te.Approval_Token_WH__c = 'METRIC_TOKEN';
+        te.Token_Expiry_WH__c = DateTime.now().addDays(1);
+        te.Approval_Status__c = 'WH Entry - Requested';
+        te.Billing_Status__c = 'Billable';
+        te.Total_Hours__c = 10;
+        update te;
+
+        User manager = [SELECT Id FROM User WHERE LastName = 'Manager' LIMIT 1];
+        Test.setCurrentPage(Page.TimesheetApprovalPage);
+        ApexPages.currentPage().getParameters().put('token', 'METRIC_TOKEN');
+
+        System.runAs(manager) {
+            TimesheetApprovalController ctrl = new TimesheetApprovalController();
+            System.assertEquals(10, ctrl.billableHours);
+            System.assertEquals(0, ctrl.shadowHours);
+            
+            // Cover non-billable and shadow
+            te.Billing_Status__c = 'Non-Billable';
+            update te;
+            ctrl = new TimesheetApprovalController();
+            System.assertEquals(10, ctrl.nonBillableHours);
+            
+            te.Billing_Status__c = 'Shadow';
+            update te;
+            ctrl = new TimesheetApprovalController();
+            System.assertEquals(10, ctrl.shadowHours);
         }
     }
 }

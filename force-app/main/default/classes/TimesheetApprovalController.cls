@@ -13,6 +13,12 @@ public without sharing class TimesheetApprovalController {
 	public static final String STATUS_SUBMITTED = 'Submitted';
 	public static final String STATUS_APPROVED  = 'Approved';
 	public static final String STATUS_REJECTED  = 'Rejected';
+    
+    public static final String WH_STATUS_REQUESTED = 'WH Entry - Requested';
+    public static final String WH_STATUS_APPROVED  = 'WH Entry - Approved';
+    public static final String WH_STATUS_REJECTED  = 'WH Entry - Rejected';
+
+    public Boolean isWHEntry { get; set; }
     // Timesheet details
     public String employeeName { get; set; }
     public Integer weekNumber { get; set; }
@@ -34,7 +40,7 @@ public without sharing class TimesheetApprovalController {
     private List<TimesheetEntry__c> entries;
     
     private Timesheet__c timesheet;
-    
+    private Id whTimesheetId;
     public TimesheetApprovalController() {
         // Get parameters from URL
         token = ApexPages.currentPage().getParameters().get('token');
@@ -62,6 +68,16 @@ public without sharing class TimesheetApprovalController {
     
     private void loadTimesheetData() {
         try {
+
+ System.debug('USER TYPE: ' + UserInfo.getUserType());
+        System.debug('USER ID: ' + UserInfo.getUserId());
+        System.debug('TOKEN: ' + token);
+
+        // Add this test query to confirm Guest can read TimesheetEntry__c
+        Integer teCount = [SELECT COUNT() FROM TimesheetEntry__c 
+                           WHERE Approval_Token_WH__c = :token];
+        System.debug('WH ENTRY COUNT FOR TOKEN: ' + teCount);
+
             // Query timesheet with token (READ ONLY - no DML)
             List<Timesheet__c> sheets = [
                 SELECT Id, Employee__c, Manager__c, Week_Number__c, Week_Year__c,
@@ -73,6 +89,65 @@ public without sharing class TimesheetApprovalController {
             ];
             
             if (sheets.isEmpty()) {
+                // Try looking for Entry level token
+                List<TimesheetEntry__c> whEntries = [
+                    SELECT Id, Date__c, Project__r.Name, Tasks__c, Billing_Status__c,
+                           Approval_Status__c, Approver_Comments__c, Total_Hours__c,
+                           Approval_Token_WH__c, Token_Expiry_WH__c,
+                           Timesheet__r.Employee__r.Name, Timesheet__r.Manager__c,
+                           Timesheet__r.Week_Number__c, Timesheet__r.Week_Year__c,
+                           Timesheet__r.Submitted_Date__c
+                    FROM TimesheetEntry__c
+                    WHERE Approval_Token_WH__c = :token
+                ];
+
+                if (!whEntries.isEmpty()) {
+                    isWHEntry = true;
+                    TimesheetEntry__c sample = whEntries[0];
+                    
+                    if (sample.Token_Expiry_WH__c < DateTime.now()) {
+                        showMessage = true; isSuccess = false; message = 'Approval link expired.'; return;
+                    }
+
+                    employeeName = sample.Timesheet__r.Employee__r.Name;
+                    weekNumber = Integer.valueOf(sample.Timesheet__r.Week_Number__c);
+                    weekYear = Integer.valueOf(sample.Timesheet__r.Week_Year__c);
+                    submittedDate = sample.Timesheet__r.Submitted_Date__c;
+					whTimesheetId = sample.Timesheet__c;
+                    
+                    wrapperEntries = new List<EntryWrapper>();
+                    totalHours = 0;
+                    billableHours = 0;
+                    nonBillableHours = 0;
+                    shadowHours = 0;
+
+                    for (TimesheetEntry__c e : whEntries) {
+                        if (e.Approval_Status__c == WH_STATUS_REQUESTED) {
+                            wrapperEntries.add(new EntryWrapper(e, true));
+                        }
+                        
+                        Decimal hrs = (e.Total_Hours__c != null ? e.Total_Hours__c : 0);
+                        totalHours += hrs;
+
+                        if (e.Billing_Status__c == 'Billable') billableHours += hrs;
+                        else if (e.Billing_Status__c == 'Non-Billable') nonBillableHours += hrs;
+                        else if (e.Billing_Status__c == 'Shadow') shadowHours += hrs;
+                    }
+                    
+                    if (wrapperEntries.isEmpty()) {
+                        showMessage = true; isSuccess = true; message = 'All entries in this batch have already been processed.'; return;
+                    }
+
+                    // Pagination & Hours init
+                    pageSize   = 5;
+                    pageNumber = 1;
+                    allSelected = true;
+
+                    showForm = true;
+                    refreshPaginatedEntries();
+                    return;
+                }
+                
                 showMessage = true;
                 isSuccess = false;
                 message = 'Invalid or expired approval link.';
@@ -277,143 +352,188 @@ public without sharing class TimesheetApprovalController {
     }
     
     private void processApproval(String approvalAction) {
-        try {
-            System.debug('=== APPROVAL PROCESS START ===');
-            System.debug('Action: ' + approvalAction);
-            System.debug('Comments: ' + comments);
-            
-            isLoading = true;
-            
-            if (timesheet == null) {
-                throw new CustomException('Timesheet data not loaded.');
-            }
-            
-            // Re-query to ensure we have latest data (avoid stale data issues)
-            timesheet = [
-                SELECT Id, Employee__c, Manager__c, Week_Number__c, Week_Year__c,
-                       Approval_Status__c, Submitted_Date__c, Token_Expiry__c,
-                       Approval_Token__c, Employee__r.Name, Employee__r.Email
-                FROM Timesheet__c
-                WHERE Id = :timesheet.Id
-                LIMIT 1
-            ];
-            
-            // Validate timesheet is still in submitted state
-            if (timesheet.Approval_Status__c != 'Submitted') {
-                throw new CustomException('This timesheet has already been processed.');
-            }
-            
-            // Validate token hasn't been used
-            if (String.isBlank(timesheet.Approval_Token__c)) {
-                throw new CustomException('This approval link has already been used.');
-            }
-            
-            // Update timesheet
-            if (approvalAction == 'approve') {
-                timesheet.Approval_Status__c = 'Approved';
-                timesheet.Approved_Date__c = DateTime.now();
-                if (UserInfo.getUserType() != 'Guest') {
-                    timesheet.Approved_By__c = UserInfo.getUserId();
-                }
-            } else {
-                timesheet.Approval_Status__c = 'Rejected';
-                timesheet.Rejected_Date__c = DateTime.now();
-                if (UserInfo.getUserType() != 'Guest') {
-                    timesheet.Rejected_By__c = UserInfo.getUserId();
-                }
-            }
-            
-            // Remove early update
-            // timesheet.Approval_Comments__c = comments;
-            // timesheet.Approval_Token__c = null;
-            // update timesheet;
-            
-            // NEW: Process based on selection state
-            // If Approve button clicked: Checked = Approved, Unchecked = Rejected
-            // If Reject button clicked: Checked = Rejected, Unchecked = Approved
-            List<TimesheetEntry__c> entriesToUpdate = new List<TimesheetEntry__c>();
-            Integer approvedCount = 0;
-            Integer rejectedCount = 0;
+    try {
+        System.debug('=== APPROVAL PROCESS START ===');
+        System.debug('Action: ' + approvalAction);
+        System.debug('Comments: ' + comments);
+        
+        isLoading = true;
 
-            // Only update entries that were shown to the manager (Submitted ones)
+        // ✅ STEP 1: Handle WH entries FIRST — before any timesheet null check
+        if (isWHEntry == true) {
+            List<TimesheetEntry__c> whUpdates = new List<TimesheetEntry__c>();
             for (EntryWrapper w : wrapperEntries) {
                 if (approvalAction == 'approve') {
-                    w.entry.Approval_Status__c = w.selected ? STATUS_APPROVED : STATUS_REJECTED;
-                    if (!w.selected && String.isBlank(w.rejectionComment)) {
-                        w.rejectionComment = 'Rejected by manager during bulk approval';
-                    }
+                    w.entry.Approval_Status__c = w.selected ? WH_STATUS_APPROVED : WH_STATUS_REJECTED;
                 } else {
-                    w.entry.Approval_Status__c = w.selected ? STATUS_REJECTED : STATUS_APPROVED;
-                    if (w.selected && String.isBlank(w.rejectionComment)) {
-                        w.rejectionComment = 'Rejected by manager';
-                    }
+                    w.entry.Approval_Status__c = w.selected ? WH_STATUS_REJECTED : WH_STATUS_APPROVED;
                 }
-                
-                if (w.entry.Approval_Status__c == STATUS_REJECTED && String.isNotBlank(w.rejectionComment)) {
+                if (String.isNotBlank(w.rejectionComment)) {
                     w.entry.Approver_Comments__c = w.rejectionComment;
                 }
-                
-                entriesToUpdate.add(w.entry);
-                if (w.entry.Approval_Status__c == STATUS_APPROVED) approvedCount++;
-                else rejectedCount++;
+                w.entry.Approval_Token_WH__c = null; // Invalidate token
+                whUpdates.add(w.entry);
+            }
+            update whUpdates;
+
+            // Clear token from all sibling entries sharing the same token (prevent reuse)
+            if (whTimesheetId != null && String.isNotBlank(token)) {
+                List<TimesheetEntry__c> siblings = [
+                    SELECT Id, Approval_Token_WH__c
+                    FROM TimesheetEntry__c
+                    WHERE Timesheet__c = :whTimesheetId
+                      AND Approval_Token_WH__c = :token
+                ];
+                for (TimesheetEntry__c s : siblings) {
+                    s.Approval_Token_WH__c = null;
+                }
+                if (!siblings.isEmpty()) update siblings;
             }
 
-            if (entriesToUpdate.isEmpty()) {
-                throw new CustomException('No entries found to process.');
-            }
-
-            // Update entries first
-            update entriesToUpdate;
-
-            // ⭐ FIX: Recompute parent Timesheet status from ALL entries (including already-Approved ones)
-            List<TimesheetEntry__c> allCurrentEntries = [
-                SELECT Approval_Status__c FROM TimesheetEntry__c WHERE Timesheet__c = :timesheet.Id
-            ];
-            Boolean allApproved = true;
-            Boolean anyRejected = false;
-            for (TimesheetEntry__c e : allCurrentEntries) {
-                if (e.Approval_Status__c != STATUS_APPROVED) allApproved = false;
-                if (e.Approval_Status__c == STATUS_REJECTED)  anyRejected = true;
-            }
-
-            timesheet.Approval_Comments__c = comments;
-            timesheet.Approval_Token__c = null; // Invalidate token
-            if (allApproved) {
-                timesheet.Approval_Status__c = STATUS_APPROVED;
-                timesheet.Approved_Date__c = DateTime.now();
-            } else if (anyRejected) {
-                timesheet.Approval_Status__c = STATUS_REJECTED;
-                timesheet.Rejected_Date__c = DateTime.now();
-            } else {
-                timesheet.Approval_Status__c = STATUS_SUBMITTED; // Still has pending entries
-            }
-
-            System.debug('Final atomic update - Timesheet status: ' + timesheet.Approval_Status__c + ', Entries: ' + entriesToUpdate.size());
-            update timesheet;
-
-            // Send notification email to employee
-            sendEmployeeNotification(approvalAction);
-            
-            // Show success message
-            isLoading = false;
-            showForm = false;
+            isLoading   = false;
+            showForm    = false;
             showMessage = true;
-            isSuccess = true;
-            
-            String actionText = (approvalAction == 'approve') ? 'approved' : 'rejected';
-            message = 'Timesheet has been ' + actionText + ' successfully. The employee has been notified.';
-            
-            System.debug('=== APPROVAL PROCESS COMPLETE ===');
-            
-        } catch (Exception e) {
-            isLoading = false;
-            showForm = false;
-            showMessage = true;
-            isSuccess = false;
-            message = 'Error processing approval: ' + e.getMessage();
-            System.debug('Error in processApproval: ' + e.getMessage() + ' | ' + e.getStackTraceString());
+            isSuccess   = true;
+            message     = 'Weekend/Holiday entries have been '
+                        + (approvalAction == 'approve' ? 'approved' : 'rejected')
+                        + ' successfully.';
+
+            System.debug('=== WH APPROVAL PROCESS COMPLETE ===');
+            return; // Exit early — no timesheet processing needed
         }
+
+        // ✅ STEP 2: Regular timesheet null check — only reached for weekly entries
+        if (timesheet == null) {
+            throw new CustomException('Timesheet data not loaded.');
+        }
+
+        // Re-query to ensure we have latest data (avoid stale data issues)
+        timesheet = [
+            SELECT Id, Employee__c, Manager__c, Week_Number__c, Week_Year__c,
+                   Approval_Status__c, Submitted_Date__c, Token_Expiry__c,
+                   Approval_Token__c, Employee__r.Name, Employee__r.Email
+            FROM Timesheet__c
+            WHERE Id = :timesheet.Id
+            LIMIT 1
+        ];
+
+        // Validate timesheet is still in submitted state
+        if (timesheet.Approval_Status__c != 'Submitted') {
+            throw new CustomException('This timesheet has already been processed.');
+        }
+
+        // Validate token hasn't been used
+        if (String.isBlank(timesheet.Approval_Token__c)) {
+            throw new CustomException('This approval link has already been used.');
+        }
+
+        // Set approval timestamps and user (if not guest)
+        if (approvalAction == 'approve') {
+            timesheet.Approval_Status__c = 'Approved';
+            timesheet.Approved_Date__c   = DateTime.now();
+            if (UserInfo.getUserType() != 'Guest') {
+                timesheet.Approved_By__c = UserInfo.getUserId();
+            }
+        } else {
+            timesheet.Approval_Status__c = 'Rejected';
+            timesheet.Rejected_Date__c   = DateTime.now();
+            if (UserInfo.getUserType() != 'Guest') {
+                timesheet.Rejected_By__c = UserInfo.getUserId();
+            }
+        }
+
+        // ✅ STEP 3: Process individual entry statuses based on selection
+        // Approve button: Checked = Approved,  Unchecked = Rejected
+        // Reject  button: Checked = Rejected,  Unchecked = Approved
+        List<TimesheetEntry__c> entriesToUpdate = new List<TimesheetEntry__c>();
+        Integer approvedCount = 0;
+        Integer rejectedCount = 0;
+
+        for (EntryWrapper w : wrapperEntries) {
+            if (approvalAction == 'approve') {
+                w.entry.Approval_Status__c = w.selected ? STATUS_APPROVED : STATUS_REJECTED;
+                if (!w.selected && String.isBlank(w.rejectionComment)) {
+                    w.rejectionComment = 'Rejected by manager during bulk approval';
+                }
+            } else {
+                w.entry.Approval_Status__c = w.selected ? STATUS_REJECTED : STATUS_APPROVED;
+                if (w.selected && String.isBlank(w.rejectionComment)) {
+                    w.rejectionComment = 'Rejected by manager';
+                }
+            }
+
+            if (w.entry.Approval_Status__c == STATUS_REJECTED && String.isNotBlank(w.rejectionComment)) {
+                w.entry.Approver_Comments__c = w.rejectionComment;
+            }
+
+            entriesToUpdate.add(w.entry);
+            if (w.entry.Approval_Status__c == STATUS_APPROVED) approvedCount++;
+            else rejectedCount++;
+        }
+
+        if (entriesToUpdate.isEmpty()) {
+            throw new CustomException('No entries found to process.');
+        }
+
+        // Update entries first
+        update entriesToUpdate;
+        System.debug('Entries updated — Approved: ' + approvedCount + ', Rejected: ' + rejectedCount);
+
+        // ✅ STEP 4: Recompute parent Timesheet status from ALL entries
+        // (including already-Approved WH entries — don't overwrite them)
+        List<TimesheetEntry__c> allCurrentEntries = [
+            SELECT Approval_Status__c
+            FROM TimesheetEntry__c
+            WHERE Timesheet__c = :timesheet.Id
+        ];
+
+        Boolean allApproved = true;
+        Boolean anyRejected = false;
+
+        for (TimesheetEntry__c e : allCurrentEntries) {
+            if (e.Approval_Status__c != STATUS_APPROVED && e.Approval_Status__c != WH_STATUS_APPROVED) allApproved = false;
+            if (e.Approval_Status__c == STATUS_REJECTED  || e.Approval_Status__c == WH_STATUS_REJECTED)  anyRejected = true;
+        }
+
+        timesheet.Approval_Comments__c = comments;
+        timesheet.Approval_Token__c    = null; // Invalidate token
+
+        if (allApproved) {
+            timesheet.Approval_Status__c = STATUS_APPROVED;
+            timesheet.Approved_Date__c   = DateTime.now();
+        } else if (anyRejected) {
+            timesheet.Approval_Status__c = STATUS_REJECTED;
+            timesheet.Rejected_Date__c   = DateTime.now();
+        } else {
+            timesheet.Approval_Status__c = STATUS_SUBMITTED; // Still has pending entries
+        }
+
+        System.debug('Final Timesheet status: ' + timesheet.Approval_Status__c);
+        update timesheet;
+
+        // ✅ STEP 5: Send notification email to employee
+        sendEmployeeNotification(approvalAction);
+
+        // Show success message
+        isLoading   = false;
+        showForm    = false;
+        showMessage = true;
+        isSuccess   = true;
+
+        String actionText = (approvalAction == 'approve') ? 'approved' : 'rejected';
+        message = 'Timesheet has been ' + actionText + ' successfully. The employee has been notified.';
+
+        System.debug('=== APPROVAL PROCESS COMPLETE ===');
+
+    } catch (Exception e) {
+        isLoading   = false;
+        showForm    = false;
+        showMessage = true;
+        isSuccess   = false;
+        message     = 'Error processing approval: ' + e.getMessage();
+        System.debug('Error in processApproval: ' + e.getMessage() + ' | ' + e.getStackTraceString());
     }
+}
     
     private void sendEmployeeNotification(String approvalAction) {
         try {

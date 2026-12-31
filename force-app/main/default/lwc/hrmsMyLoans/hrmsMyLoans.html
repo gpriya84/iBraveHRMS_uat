@@ -1,0 +1,137 @@
+<template>
+    <div class="my-loans-container slds-p-around_small">
+        <template if:true={isLoading}>
+            <div class="slds-p-around_large slds-text-align_center">
+                <lightning-spinner alternative-text="Loading your loan details..." size="medium"></lightning-spinner>
+            </div>
+        </template>
+
+        <template if:false={isLoading}>
+            <!-- Header & Eligibility Strip -->
+            <div class="loans-hero slds-m-bottom_medium">
+                <div class="slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-spread">
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_8-of-12">
+                        <h2 class="hero-title">My Loans &amp; Salary Advances</h2>
+                        <p class="hero-sub">
+                            View your active company loan, paid installments, remaining balance, and monthly payslip deduction history.
+                        </p>
+                    </div>
+                    <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12 slds-text-align_right">
+                        <div class="eligibility-pill">
+                            Max Policy Limit (2&times; Gross): <strong>₹{formattedMaxEligible}</strong>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <template if:true={hasLoans}>
+                <template for:each={loans} for:item="loan">
+                    <div key={loan.id} class={loan.cardClass}>
+                        <!-- Card Header -->
+                        <div class="slds-grid slds-wrap slds-grid_vertical-align-center slds-grid_align-spread slds-m-bottom_small">
+                            <div>
+                                <span class="loan-id-title">{loan.name}</span>
+                                <span class={loan.statusBadgeClass}>{loan.status}</span>
+                                <span class="loan-meta-text">
+                                    Deduction Start: <strong>{loan.deductionStartDisplay}</strong> &bull; Tenure: <strong>{loan.totalInstallments} months</strong>
+                                </span>
+                            </div>
+                            <div class="emi-chip">
+                                Monthly EMI: <strong>₹{loan.emiFormatted}</strong>
+                                <template if:true={loan.hasOverride}>
+                                    <span class="override-pill">(Next Month Override: ₹{loan.overrideFormatted})</span>
+                                </template>
+                            </div>
+                        </div>
+
+                        <!-- 3 Core Financial Boxes -->
+                        <div class="slds-grid slds-wrap slds-gutters_small slds-m-bottom_medium">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12">
+                                <div class="stat-box stat-total">
+                                    <span class="stat-label">Loan Principal Amount</span>
+                                    <div class="stat-val">₹{loan.loanAmountFormatted}</div>
+                                </div>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12">
+                                <div class="stat-box stat-paid">
+                                    <span class="stat-label">Paid So Far</span>
+                                    <div class="stat-val val-green">₹{loan.repaidFormatted}</div>
+                                </div>
+                            </div>
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_4-of-12">
+                                <div class="stat-box stat-balance">
+                                    <span class="stat-label">Remaining Balance</span>
+                                    <div class="stat-val val-amber">₹{loan.balanceFormatted}</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Progress Bar -->
+                        <div class="slds-m-bottom_medium">
+                            <div class="slds-grid slds-grid_align-spread slds-text-body_small slds-m-bottom_xx-small">
+                                <span>Repayment Progress: <strong>{loan.progressPercent}% Completed</strong></span>
+                                <template if:true={loan.isActive}>
+                                    <span class="slds-text-color_weak">Est. {loan.estimatedRemainingMonths} installment(s) remaining</span>
+                                </template>
+                            </div>
+                            <div class="progress-track">
+                                <div class="progress-bar" style={loan.progressStyle}></div>
+                            </div>
+                        </div>
+
+                        <!-- Repayment Ledger Table -->
+                        <div class="ledger-section">
+                            <h3 class="ledger-heading">Installment &amp; Deduction History ({loan.repaymentCount})</h3>
+                            <template if:true={loan.hasRepayments}>
+                                <div class="table-wrap">
+                                    <table class="slds-table slds-table_bordered slds-table_cell-buffer">
+                                        <thead>
+                                            <tr>
+                                                <th>Receipt #</th>
+                                                <th>Deduction Date</th>
+                                                <th>Deduction Source</th>
+                                                <th>Payroll Period / Remarks</th>
+                                                <th class="slds-text-align_right">Amount Paid</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <template for:each={loan.repayments} for:item="rep">
+                                                <tr key={rep.id}>
+                                                    <td>{rep.name}</td>
+                                                    <td>{rep.deductionDate}</td>
+                                                    <td>
+                                                        <span class={rep.sourceBadgeClass}>{rep.sourceType}</span>
+                                                    </td>
+                                                    <td>{rep.periodName}</td>
+                                                    <td class="slds-text-align_right"><strong>₹{rep.amountFormatted}</strong></td>
+                                                </tr>
+                                            </template>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </template>
+                            <template if:false={loan.hasRepayments}>
+                                <p class="slds-text-body_small slds-text-color_weak slds-p-vertical_small">
+                                    No installments have been deducted yet. Recoveries begin from your scheduled deduction month in payroll.
+                                </p>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+            </template>
+
+            <!-- Empty State -->
+            <template if:false={hasLoans}>
+                <div class="empty-loans-card slds-text-align_center slds-p-around_large">
+                    <lightning-icon icon-name="standard:currency" size="large" class="slds-m-bottom_small"></lightning-icon>
+                    <h3 class="slds-text-heading_small slds-font-weight_bold">No Active or Past Company Loans</h3>
+                    <p class="slds-text-body_small slds-text-color_weak slds-m-top_x-small">
+                        You currently have no loans or salary advances on record.
+                        Based on your active compensation structure, your maximum eligible policy limit is <strong>₹{formattedMaxEligible}</strong> (2&times; Monthly Gross).
+                        Contact HR / Finance if you need to request an advance.
+                    </p>
+                </div>
+            </template>
+        </template>
+    </div>
+</template>
